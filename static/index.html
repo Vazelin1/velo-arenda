@@ -573,7 +573,7 @@ const rateValues=inputs=>Object.fromEntries([...inputs].map(input=>[input.datase
 async function rateS(id){
 const r=G('rent',id),s=r.st,rates=r.rates||{},first=r.once?.[s.paid+1]??'';
 await sheet(`<h3>Цены продления</h3><p>${s.firstterm?'Цены продления действуют после первого срока.':'Цены действуют с ближайшего неоплаченного срока.'}</p>
-${rateFields(rates)}
+${rateFields(rates,false,true)}
 <label class=fld><span>${s.paid?'Разовая цена на следующий срок':'Цена на первый срок'}, ₽</span><input id=rate-first type=number min=1 step=0.01 inputmode=decimal placeholder="Обычная цена" value="${first}"></label>
 <p class=sm id=rate-hint></p>
 <details class="fold rate-schedule"><summary><span>${ic('right','s')}График оплаты</span></summary>
@@ -583,6 +583,10 @@ ${rateFields(rates)}
 <button class="btn blk" data-y>Сохранить</button><button class="btn sec blk" data-n>Отмена</button>`,(o,d)=>{
 const y=o.querySelector('[data-y]'),inputs=[...o.querySelectorAll('[data-rate]')],special=o.querySelector('#rate-first'),base=o.querySelector('#rate-base');
 const updateHint=()=>{
+    for(const input of inputs){
+        const key=input.dataset.rate;
+        o.querySelector(`[data-weekly="${key}"]`).textContent=weeklyRate(input.value,key);
+    }
     const term=segv(o,'t'),price=inputs.find(input=>input.dataset.rate==term);
     base.readOnly=inputs.some(input=>input.value!=='');
     if(base.readOnly)base.value=price.value;
@@ -614,14 +618,15 @@ async function returnS(id){
 const r=G('rent',id),today=TODAY();
 await sheet(`<h3>Завершить аренду</h3><p>После сдачи велосипед станет свободным.</p>
 <label class=fld><span>Дата фактического возврата</span><input id=return-date type=date min="${r.issued||r.start}" max="${today}" value="${today}" required></label>
-<div class=sm data-calculation>Рассчитываем возврат и долг…</div>
-<label class=fld><span>К возврату клиенту, ₽</span><input type=number min=0 step=0.01 inputmode=decimal id=rf required></label>
-<label class=fld><span>Долг клиента, ₽</span><input type=number min=0 step=0.01 inputmode=decimal id=rd required></label>
-<label class=fld data-penalty hidden><span>В том числе неустойка, ₽</span><input type=number min=0 step=0.01 inputmode=decimal id=return-penalty></label>
-<p>Фактическую выплату отметьте в карточке после возврата денег.</p>
+<div class=sm data-calculation>Проверяем дату возврата…</div>
+<label class=fld><span>К возврату клиенту, ₽</span><input type=number min=0 step=0.01 inputmode=decimal id=rf value="0" required></label>
+<label class=fld><span>Долг клиента, ₽</span><input type=number min=0 step=0.01 inputmode=decimal id=rd value="0" required></label>
+<label class=fld data-penalty hidden><span>В том числе неустойка, ₽</span><input type=number min=0 step=0.01 inputmode=decimal id=return-penalty value="0"></label>
+<label class=sw><span>Деньги уже возвращены сегодня</span><input type=checkbox id=refund-paid disabled></label>
+<p>Фактическая выплата попадёт в расходы. Если вернёте деньги позже, отметьте выплату в карточке аренды.</p>
 <button class="btn blk lg" data-y disabled>Завершить аренду</button><button class="btn sec blk" data-n>Отмена</button>`,(o,d)=>{
     const y=o.querySelector('[data-y]'),date=o.querySelector('#return-date'),note=o.querySelector('[data-calculation]'),
-        refund=o.querySelector('#rf'),debt=o.querySelector('#rd'),penalty=o.querySelector('#return-penalty');
+        refund=o.querySelector('#rf'),debt=o.querySelector('#rd'),penalty=o.querySelector('#return-penalty'),paid=o.querySelector('#refund-paid');
     let seq=0,accrued=0;
     const update=async()=>{
         const request=++seq;
@@ -630,16 +635,18 @@ await sheet(`<h3>Завершить аренду</h3><p>После сдачи в
         try{
             const q=await act('return_quote',{id,date:date.value,v:r._v});
             if(request!==seq)return;
-            refund.value=q.manual?'':q.refund;
             refund.max=q.max_refund??'';
-            debt.value=q.manual?'':q.debt;
             accrued=q.penalty;
-            penalty.value=q.manual?'':q.penalty;
+            if(!q.penalty)penalty.value=0;
             o.querySelector('[data-penalty]').hidden=!q.penalty;
             note.textContent=q.manual?'В истории не хватает данных по старым оплатам. Сверьте расчёт и введите суммы.':
-                'Расчёт выполнен по оплаченным срокам. День сдачи входит в использованные дни.';
+                'Укажите итоговые суммы вручную. День сдачи входит в использованные дни.';
             y.disabled=false;
         }catch(e){if(request===seq)note.textContent=String(e)}
+    };
+    refund.oninput=()=>{
+        paid.disabled=!(Number(refund.value)>0);
+        if(paid.disabled)paid.checked=false;
     };
     date.onchange=update;
     o.querySelector('[data-n]').onclick=()=>d();
@@ -649,7 +656,7 @@ await sheet(`<h3>Завершить аренду</h3><p>После сдачи в
         y.disabled=true;
         try{
             await doAct('return',{id,date:date.value,refund_due:refund.value,debt:debt.value,
-                debt_pen:penalty.value,v:r._v},'Аренда завершена');
+                debt_pen:penalty.value,refund_paid:paid.checked,v:r._v},'Аренда завершена');
             d();
         }catch(e){y.disabled=false}
     };
@@ -808,7 +815,7 @@ function financialDates(from,to){
     const until=to&&to<TODAY()?to:TODAY();
     return date=>typeof date=='string'&&date<=until&&(!from||date>=from);
 }
-const refundEntries=r=>r.refunds||[r.refund].filter(Boolean);
+const refundEntries=r=>r.refunds?.length?r.refunds:[r.refund].filter(Boolean);
 const refundPaid=r=>moneySum(refundEntries(r).map(x=>x.amt));
 const refundBalance=r=>r.refund_remaining??Math.max(0,moneySum([r.refund_due||0,-refundPaid(r)]));
 function rentCash(rents,inPeriod){
@@ -993,7 +1000,7 @@ costs.push(...[...cats].sort((x,y)=>y[1]-x[1]));
 if(M.ref)costs.push(['Возвраты клиентам',M.ref]);
 let h=`<div class=seg>${[['m','Месяц'],['y','Год'],['all','Всё время']].map(([k,n])=>`<button class="${FIN.mode==k?'on':''}" onclick="FIN={mode:'${k}',off:0};render()">${n}</button>`).join('')}</div>`;
 if(FIN.mode!='all')h+=`<div style="display:flex;align-items:center;justify-content:space-between;margin:4px 16px"><button class=ib onclick="FIN.off--;render()">${ic('left')}</button><b style="font-size:18px">${esc(lbl)}</b><button class=ib onclick="FIN.off++;render()" ${FIN.off>=0?'disabled style="opacity:.3"':''}>${ic('right')}</button></div>`;
-h+=`<div class="card tint"><div class=sm>Прибыль от аренды и продаж</div><div class=big style="color:${M.net<0?'var(--ert)':'var(--pine)'}">${m(M.net)}</div><div class=sm>поступления от аренды и продажи за вычетом комиссий, возвратов и текущих расходов</div></div>
+h+=`<div class="card tint"><div class=sm>Прибыль от аренды и продаж</div><div class=big style="color:${M.net<0?'var(--ert)':'var(--pine)'}">${money2(M.net)}</div><div class=sm>поступления от аренды и продажи за вычетом комиссий, возвратов и текущих расходов</div></div>
 <div class=card>${kv('Получено всего',money2(M.inc+M.sale))}${M.saleCount?kv('Продажа электро.',money2(M.sale)):''}${kv('Аренда по СБП',money2(M.qr))}${M.card?kv('Аренда картой',money2(M.card)):''}${kv('Аренда переводом',money2(M.transfer))}${kv('Аренда наличными',money2(M.cash))}${kv('В том числе неустойка',money2(M.penalties))}
 <details class="fold fin-exp"><summary class=kv><span>${ic('right','s')}Расходы</span><b>${M.expensesTotal?'−':''}${money2(M.expensesTotal)}</b></summary>
 <div class=fin-detail>${costs.map(([k,v])=>kv(k,money2(v))).join('')}</div></details>${kv('Прибыль от аренды и продаж',money2(M.net))}</div>
@@ -1171,8 +1178,12 @@ ${paymentAnalytics(year)}
 <div class=sub>По первым выдачам. Источник берётся из карточки клиента.</div>`;
 }
 const expRow=e=>`<button class="row nl" onclick="expF('${e.id}')"><span class=tx><b>${esc(e.title||e.cat)}</b><span>${fmt(e.date)} · ${esc(e.cat)}${e.bike?' · '+esc(bnum(e.bike)):' · общий'}</span></span><span class=rt><b>${m(e.amt)}</b></span></button>`;
-function expenses(){const E=K('exp').sort((a,b)=>b.date.localeCompare(a.date)),G2={};for(const e of E)(G2[e.date.slice(0,7)]=G2[e.date.slice(0,7)]||[]).push(e);
-return (can('exp')?`<div class=acts><button class="btn blk" onclick="expF()">${ic('plus','s')}Добавить расход</button></div>`:'')+(E.length?Object.entries(G2).map(([k,L])=>`<h2 class=sec>${MN[+k.slice(5,7)-1]} ${k.slice(0,4)} <span class="mu sm" style="margin-left:auto;font-weight:600">${m(L.reduce((a,e)=>a+e.amt,0))}</span></h2><div class=grp>${L.map(expRow).join('')}</div>`).join(''):`<div class=grp>${empty('Расходов пока нет','receipt')}</div>`)}
+function expenses(){
+const refunds=fin()?K('rent').flatMap(r=>refundEntries(r).map(refund=>({
+    ...refund,rentalRefund:true,title:[cname(r.client),bnum(r.bike)].filter(Boolean).join(' · ')
+}))):[];
+const E=[...K('exp'),...refunds].sort((a,b)=>b.date.localeCompare(a.date)),G2={};for(const e of E)(G2[e.date.slice(0,7)]=G2[e.date.slice(0,7)]||[]).push(e);
+return (can('exp')?`<div class=acts><button class="btn blk" onclick="expF()">${ic('plus','s')}Добавить расход</button></div>`:'')+(E.length?Object.entries(G2).map(([k,L])=>`<h2 class=sec>${MN[+k.slice(5,7)-1]} ${k.slice(0,4)} <span class="mu sm" style="margin-left:auto;font-weight:600">${money2(moneySum(L.map(e=>e.amt)))}</span></h2><div class=grp>${L.map(e=>e.rentalRefund?`<div class=row><span class=gl>${ic('receipt')}</span><span class=tx><b>Возврат клиенту</b><span>${fmt(e.date)}${e.title?' · '+esc(e.title):''}</span></span><span class=rt>−${money2(e.amt)}</span></div>`:expRow(e)).join('')}</div>`).join(''):`<div class=grp>${empty('Расходов пока нет','receipt')}</div>`)}
 async function expF(id,bike){if(!can('exp'))return;const e=id?G('exp',id):{date:TODAY(),bike:bike||'',cat:S.cfg.cats[0]},bs=K('bike').sort((a,b)=>(a.num||'').localeCompare(b.num||'','ru',{numeric:true}));
 await sheet(`<h3>${id?'Расход':'Новый расход'}</h3><div class=f2><label class=fld><span>Сумма, ₽</span><input id=ea type=number inputmode=decimal value="${e.amt||''}"></label><label class=fld><span>Дата</span><input id=ed type=date max="${TODAY()}" value="${e.date}"></label></div>
 <label class=fld><span>Категория</span><select id=ec>${S.cfg.cats.concat(S.cfg.cats.includes(e.cat)?[]:[e.cat]).map(c=>`<option ${c==e.cat?'selected':''}>${esc(c)}</option>`).join('')}</select></label>
