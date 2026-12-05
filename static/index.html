@@ -324,7 +324,9 @@ const back=()=>{if(V.length>1){V.pop();navDir='bw'}render()};
 function chrome(){try{const n=ME&&ME.role=='client'?1:V.length;n>1?T.BackButton.show():T.BackButton.hide()}catch(e){}}
 try{T.BackButton.onClick(()=>{if(document.querySelector('.ov'))return;back()})}catch(e){}
 document.addEventListener('visibilitychange',async()=>{
-    if(document.visibilityState!='visible'||Date.now()-lastLoad<=30000||document.querySelector('.ov'))return;
+    if(document.visibilityState!='visible'||document.querySelector('.ov'))return;
+    if(ME?.role=='client'&&(ME.payment?.status=='open'||ME.rent?.st.pause))return refreshClientPayment();
+    if(Date.now()-lastLoad<=30000)return;
     try{
         if(S){await load();render(true)}
         else if(ME?.role=='client'){
@@ -336,6 +338,12 @@ document.addEventListener('visibilitychange',async()=>{
 });
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState=='visible')refreshBackupStatus()});
 window.addEventListener('focus',()=>refreshBackupStatus());
+window.addEventListener('focus',()=>{
+    if(ME?.role=='client'&&(ME.payment?.status=='open'||ME.rent?.st.pause)&&!document.querySelector('.ov'))refreshClientPayment();
+});
+setInterval(()=>{
+    if(ME?.role=='client'&&(ME.payment?.status=='open'||ME.rent?.st.pause)&&document.visibilityState=='visible'&&!document.querySelector('.ov'))refreshClientPayment();
+},15000);
 function navUI(){const R=V[0][0],it=[['today','home','Сегодня'],['park','bike','Парк']];
 if(can('rent_issue'))it.push(['issue','plus','Выдать']);if(fin()||can('exp'))it.push(['fin','chart','Финансы']);it.push(['more','list','Ещё']);
 $('#navbar').innerHTML=it.map(([k,i,n])=>`<button class="tb ${k=='issue'?'add':''} ${R==k?'on':''}" onclick="hap();nav('${k}')" aria-label="${n}"><span class=pill>${ic(i)}</span>${n}</button>`).join('')}
@@ -353,13 +361,15 @@ const kv=(k,v)=>`<div class=kv><span>${esc(k)}</span><b>${v}</b></div>`;
 const LATE=s=>Math.max(s.late||0,s.dlate||0),TOT=s=>(s.rent_due??s.debt??0)+(s.dl||0),PEN=s=>(s.pen||0)+(s.dpen||0);
 function rentRow(r,plain){const s=r.st,c=G('client',r.client)||{};let rt,sub,tone='t-bl';const L=LATE(s),pe=PEN(s);
 if(r.waiting){sub=`${bnum(r.bike)} · с ${dd(r.waiting)}`;rt=chip('Ждёт возврата','t-bl')}
+else if(s.pause){sub=`${bnum(r.bike)} · ${s.pause.resume?'возобновление '+dd(s.pause.resume):'с '+dd(s.pause.from)}`;rt=chip(s.pause.active?'На паузе':'Пауза запланирована','t-bl')}
 else if(L>0){tone=pe?'t-er':'t-wa';rt=`<b style="color:var(--${pe?'ert':'wat'})">${m(TOT(s))}</b>${chip(L+' '+dayWord(L),pe?'t-er':'t-wa')}`;
 sub=`${bnum(r.bike)}${s.late==0?' · долг':''} · ${pe?'неустойка '+m(pe):s.nopen?'начисление на паузе':s.defer?'отсрочка до '+dd(s.defer):'неустойка с '+dd(s.late>0?s.pfrom:s.dpfrom)}`}
 else if(s.dl>0&&!plain){tone='t-wa';rt=`<b>${m(s.dl)}</b>${chip('до '+dd(s.ddue),'t-wa')}`;sub=`${bnum(r.bike)} · долг · след. оплата ${dd(s.next)}`}
 else{rt=`<b>${m(s.nprice)}</b>${chip(rel(s.left),s.left==0?'t-wa':s.left==1?'t-bl':'t-n')}`;sub=`${bnum(r.bike)} · ${TY[s.ntype]} · оплата ${dd(s.next)}`;if(s.left==0)tone='t-wa';if(s.defer)sub+=' · отсрочка';if(s.dl>0)sub+=' · есть долг'}
 return `<button class=row onclick="go('rent','${r.id}')"><span class="av ${tone}">${esc(ini(c.name))}</span><span class=tx><b>${esc(c.name||'—')}</b><span>${esc(sub)}</span></span><span class=rt>${rt}</span></button>`}
 /* ---------- Сегодня */
-function today(){const act_=K('rent').filter(r=>r.status=='active'),waiting=act_.filter(r=>r.waiting).sort((a,b)=>a.waiting.localeCompare(b.waiting)),ongoing=act_.filter(r=>!r.waiting),
+function today(){const act_=K('rent').filter(r=>r.status=='active'),waiting=act_.filter(r=>r.waiting).sort((a,b)=>a.waiting.localeCompare(b.waiting)),
+paused=act_.filter(r=>!r.waiting&&r.st.pause),ongoing=act_.filter(r=>!r.waiting&&!r.st.pause),
 late=ongoing.filter(r=>LATE(r.st)>0).sort((a,b)=>LATE(b.st)-LATE(a.st)),
 debtors=ongoing.filter(r=>!LATE(r.st)&&r.st.dl>0).sort((a,b)=>a.st.ddue.localeCompare(b.st.ddue)),
 soon=ongoing.filter(r=>!LATE(r.st)).sort((a,b)=>a.st.left-b.st.left||a.st.nprice-b.st.nprice),
@@ -373,7 +383,8 @@ h+=`<div class=stt style="grid-template-columns:repeat(3,1fr)"><div><b>${act_.le
 if(debtors.length)h+=`<h2 class=sec>Должники <span class=bdg style="background:var(--wa)">${debtors.length}</span></h2><div class=grp>${debtors.map(rentRow).join('')}</div>`;
 if(late.length)h+=`<h2 class="sec t-er">Просрочено <span class=bdg>${late.length}</span></h2><div class=grp>${late.map(rentRow).join('')}</div>`;
 if(waiting.length)h+=`<h2 class=sec>Ждут возврата <span class=bdg>${waiting.length}</span></h2><div class=grp>${waiting.map(rentRow).join('')}</div>`;
-const planned=ongoing.filter(r=>r.return_request).sort((a,b)=>a.return_request.date.localeCompare(b.return_request.date));
+if(paused.length)h+=`<h2 class=sec>Паузы в аренде <span class=bdg>${paused.length}</span></h2><div class=grp>${paused.map(rentRow).join('')}</div>`;
+const planned=act_.filter(r=>!r.waiting&&r.return_request).sort((a,b)=>a.return_request.date.localeCompare(b.return_request.date));
 if(planned.length)h+=`<h2 class=sec>Заявки на возврат <span class=bdg>${planned.length}</span></h2><div class=grp>${planned.map(r=>`<button class=row onclick="go('rent','${r.id}')"><span class="gl t-bl">${ic('flag')}</span><span class=tx><b>${esc(cname(r.client))}</b><span>${esc(bnum(r.bike))} · возврат ${fmt(r.return_request.date)}${r.return_request.ack?' · просмотрена':' · новая заявка'}</span></span>${ic('right','s')}</button>`).join('')}</div>`;
 if(unk.length&&can('pay_review'))h+=`<h2 class="sec t-er">Не распознано <span class=bdg>${unk.length}</span></h2><div class=grp>${unk.map(u=>{const r=G('rent',u.rent)||{};return `<button class=row onclick="unkS('${u.id}')"><span class="gl t-er">${ic('alert')}</span><span class=tx><b>${m(u.amt)}</b><span>${esc(r.client?cname(r.client):'')} · ${fmt(u.ts.slice(0,10))}</span></span>${ic('right','s')}</button>`}).join('')}</div>`;
 h+=`<h2 class=sec>Ближайшие оплаты</h2>`+(soon.length?`<div class=grp>${soon.map(r=>rentRow(r,1)).join('')}</div>`:`<div class=grp>${empty('Предстоящих оплат нет','bike')}</div>`);
@@ -382,7 +393,7 @@ return h}
 function rentActions(r){
 const id=r.id,s=r.st,on=r.status=='active',waiting=on&&r.waiting;
 const payment=[],conditions=[],returns=[];
-if(on&&!waiting){
+if(on&&!waiting&&!s.pause){
     const bills=K('bill').filter(b=>b.rent==id&&b.status=='open');
     if(can('pay_qr'))payment.push(['receipt','Ссылка на оплату',()=>qrS(id)]);
     if(can('bill')&&!bills.length)payment.push(['send','Выставить платёж клиенту',()=>billS(id)]);
@@ -398,8 +409,9 @@ if(on&&!waiting){
     if(s.nopen&&can('pen_toggle'))conditions.push(['shield','Возобновить начисление неустойки',()=>nopenS(id)]);
     if(can('pen_waive')&&PEN(s)>0)conditions.push(['x','Списать неустойку · '+money2(PEN(s)),()=>waiveS(id)]);
     if(can('rent_date'))conditions.push(['cal','Исправить дату оплаты',()=>fixS(id)]);
-    if(can('rent_return'))returns.push(['clock','Ждёт возврата',()=>waitS(id)],['flag','Завершить аренду',()=>returnS(id)]);
+    if(can('rent_pause')&&s.paid>0&&!s.dl&&!s.resume_due&&s.start>=TODAY())conditions.push(['clock','Поставить аренду на паузу',()=>pauseS(id)]);
 }
+if(on&&!waiting&&can('rent_return'))returns.push(['clock','Ждёт возврата',()=>waitS(id)],['flag','Завершить аренду',()=>returnS(id)]);
 if(on&&can('rent_contract'))conditions.push(['doc','Номер договора',()=>contractS(id)]);
 if(on&&can('seize'))returns.push(['lock','Изъять велосипед',()=>seizeS(id),true]);
 if(!on&&r.debt&&can('pay_qr'))payment.push(['receipt','Ссылка на погашение долга',()=>qrS(id,1)]);
@@ -419,20 +431,23 @@ ${groups.map(([title,items],groupIndex)=>`<details class="fold rent-menu"><summa
 if(selected)return selected()
 }
 function rent(id){const r=G('rent',id);if(!r)return bk()+empty('Аренда не найдена');const s=r.st,c=G('client',r.client)||{},on=r.status=='active',waiting=on&&r.waiting;
-let h=bk()+`<div class=dh><div>${waiting?chip('Ждёт возврата','t-bl'):on?chip(LATE(s)>0?'Просрочка':s.dl>0?'Долг':'Активна',LATE(s)>0?'t-er':s.dl>0?'t-wa':'t-ok'):chip(r.status=='seized'?'Изъята':'Закрыта','t-n')} ${c.black?chip('чёрный список','t-er'):''}</div>
+let h=bk()+`<div class=dh><div>${waiting?chip('Ждёт возврата','t-bl'):on&&s.pause?chip(s.pause.active?'На паузе':'Пауза запланирована','t-bl'):on?chip(LATE(s)>0?'Просрочка':s.dl>0?'Долг':'Активна',LATE(s)>0?'t-er':s.dl>0?'t-wa':'t-ok'):chip(r.status=='seized'?'Изъята':'Закрыта','t-n')} ${c.black?chip('чёрный список','t-er'):''}</div>
 <h1 onclick="go('client','${r.client}')" style="cursor:pointer">${esc(c.name||'—')}</h1><div class=mu>${esc(bfull(r.bike))}${r.contract?' · договор №'+esc(r.contract):''}</div></div>`;
 if(waiting)h+=`<div class="card t-bl"><b>Ждём велосипед с ${dshort(waiting)}</b><div class=sm>Начисления остановлены. После возврата завершите аренду.</div></div>`;
+else if(on&&s.pause)h+=`<div class="card t-bl"><b>${s.pause.active?'Аренда на паузе с ':'Пауза начнётся '}${fmt(s.pause.from)}</b>
+<div class=sm>${pauseResumeText(s.pause)} Велосипед у клиента.</div></div>`;
 else if(on){const dfr=s.defer?` · отсрочка до ${dshort(s.defer)}`:'';
 if(s.late>0)h+=`<div class="card ${s.pen?'t-er':'t-wa'}"><div class=sm>Просрочка ${s.late} ${dayWord(s.late)} · оплата была ${dshort(s.next)}</div><div class=big>${m(s.rent_due??s.debt)}</div><div class=sm>${s.due_n>1?`за ${s.due_n} ${plural(s.due_n,'период','периода','периодов')}, `:''}${s.pen?`в том числе неустойка ${m(s.pen)}`:s.nopen?'новая неустойка не начисляется':`неустойка начнётся ${dshort(s.pfrom)}`}${dfr}</div></div>`;
 else if(s.firstterm)h+=`<div class="card tint"><div class=sm>Первый срок · ${termLabel(s.firstterm)}</div><div class=big>${money2(s.nprice)}</div><div class=sm>Оплатить до ${dshort(s.next)}${dfr}</div></div>`;
-else h+=`<div class="card ${s.left==0?'t-wa':'tint'}"><div class=sm>${s.left==0?'Оплата сегодня — последний оплаченный день':`Следующая оплата ${rel(s.left)}, ${dshort(s.next)}`}</div><div class=big>${m(s.nprice)}</div><div class=sm>за ${TYA[s.ntype]} · оплачено по ${dshort(s.until)}${s.nopen?' · без неустойки':''}${dfr}</div></div>`;
+else h+=`<div class="card ${s.left==0?'t-wa':'tint'}"><div class=sm>${s.left==0?'Оплата сегодня':`Следующая оплата ${rel(s.left)}, ${dshort(s.next)}`}</div><div class=big>${m(s.nprice)}</div><div class=sm>за ${TYA[s.ntype]} · оплачено по ${dshort(s.until)}${s.nopen?' · без неустойки':''}${dfr}</div></div>`;
 if(s.dl>0){const dl=s.dlate>0;h+=`<div class="card ${dl?(s.dpen?'t-er':'t-wa'):'t-wa'}"><div class=sm>${dl?`Долг просрочен на ${s.dlate} ${dayWord(s.dlate)} · срок был ${dshort(s.ddue)}`:`Долг · доплатить до ${dshort(s.ddue)} (${rel(diff(s.ddue,TODAY()))})`}</div><div class=big>${m(s.dl)}</div><div class=sm>${s.dpen?`в том числе неустойка ${m(s.dpen)}`:dl&&!s.nopen?`неустойка начнётся ${dshort(s.dpfrom)}`:'остаток после частичной оплаты'}</div></div>`}
 const BL=K('bill').filter(x=>x.rent==id&&x.status=='open');
 for(const x of BL)h+=`<div class="card t-bl"><div class=sm>Выставлен платёж ${x.kind=='debt'?'в счёт долга':'за период'}${x.due?` · если не хватит — доплатить до ${dshort(x.due)}`:''}</div><div class=big>${m(x.amt)}</div><div class=sm>${x.stale?'Условия изменились. Отмените этот счёт и выставьте новый.':('Клиент видит счёт в приложении'+(S.cfg.tochka.on?' и может оплатить по QR':''))}</div>
 </div>`;
 }else h+=`<div class=card>${kv('Закрыта',fmt(r.closed||''))}${r.debt?kv('Долг клиента',`<span style="color:var(--ert)">${m(r.debt)}</span>`):''}${refundBalance(r)?kv('Осталось вернуть',money2(refundBalance(r))):''}${refundPaid(r)?kv('Возвращено клиенту',money2(refundPaid(r))):''}${r.return_plan?kv('Плановая дата возврата',fmt(r.return_plan)):''}${r.writeoff?kv('Списано при изъятии',m(r.writeoff)):''}</div>`;
 const primary=[];
-if(on&&!waiting&&(can('pay_accept')||can('partial')))primary.push(`<button class=btn onclick="payS('${id}')">${ic('check','s')}Принять оплату</button>`);
+if(on&&!waiting&&!s.pause&&(can('pay_accept')||can('partial')))primary.push(`<button class=btn onclick="payS('${id}')">${ic('check','s')}Принять оплату</button>`);
+if(on&&!waiting&&s.pause&&can('rent_pause'))primary.push(`<button class=btn onclick="resumeS('${id}')">${ic('cal','s')}${s.pause.resume?'Изменить дату возобновления':'Назначить возобновление'}</button>`);
 if(waiting&&can('rent_return'))primary.push(`<button class=btn onclick="returnS('${id}')">${ic('flag','s')}Завершить аренду</button>`);
 if(!on&&refundBalance(r)&&can('rent_return'))primary.push(`<button class=btn onclick="refundPaidS('${id}')">${ic('receipt','s')}Отметить возврат денег</button>`);
 if(!on&&r.debt&&can('pay_accept'))primary.push(`<button class=btn onclick="payDebt('${id}')">${ic('check','s')}Долг погашен</button>`);
@@ -454,6 +469,30 @@ if(P)h+=`<details class="fold rent-pays"><summary class=card><span>${ic('right',
 if((r.defer||[]).length)h+=`<h2 class=sec>Отсрочки</h2><div class=grp>${r.defer.slice().reverse().map(x=>`<div class="row nl" style="cursor:default;min-height:54px"><span class=tx><b>до ${fmt(x.until)}</b><span>с ${fmt(x.from)} · ${esc(WHO(x.by||''))}${x.req?' · по заявке клиента':''}</span></span></div>`).join('')}</div>`;
 return h+(r.pays?paymentDisciplinePanel([r]):'')}
 const V_=id=>(G('rent',id)||{})._v;
+const pauseResumeText=pause=>pause.resume?`Возобновление и следующая оплата ${fmt(pause.resume)}.`:'Дата возобновления пока не назначена.';
+async function pauseS(id){
+    const r=G('rent',id);
+    if(await uiConfirm(`Пауза начнётся ${fmt(r.st.start)}, после оплаченных дней. Начислений на время паузы не будет. Дату возобновления можно назначить позже.`,'Поставить на паузу',{title:'Пауза в аренде'}))
+        await doAct('rent_pause',{id,v:r._v},'Пауза сохранена').catch(()=>{});
+}
+async function resumeS(id){
+    const r=G('rent',id),pause=r.st.pause;
+    if(!pause)return;
+    const min=[TODAY(),pause.from].sort().at(-1);
+    const choice=await sheet(`<h3>Возобновление аренды</h3><p>В выбранный день аренда возобновится автоматически и наступит срок оплаты.</p>
+        <label class=fld><span>Дата возобновления</span><input type=date min="${min}" value="${pause.resume||''}" required></label>
+        <button class="btn blk" data-save>Назначить дату</button>
+        ${pause.resume?'<button class="btn sec blk" data-clear>Оставить паузу без даты</button>':''}
+        ${!pause.active?'<button class="btn sec blk" data-cancel-pause>Отменить запланированную паузу</button>':''}
+        <button class="btn sec blk" data-close>Закрыть</button>`,(o,done)=>{
+        const date=o.querySelector('input'),clear=o.querySelector('[data-clear]'),cancel=o.querySelector('[data-cancel-pause]');
+        o.querySelector('[data-save]').onclick=()=>{if(date.reportValidity())done({a:'rent_resume',resume:date.value})};
+        if(clear)clear.onclick=()=>done({a:'rent_resume',resume:''});
+        if(cancel)cancel.onclick=()=>done({a:'rent_cancel_pause'});
+        o.querySelector('[data-close]').onclick=()=>done(null);
+    },null);
+    if(choice)await doAct(choice.a,{id,v:r._v,resume:choice.resume},'График сохранён').catch(()=>{});
+}
 async function nopenS(id){
 if(!await uiConfirm('При просрочке неустойка снова будет начисляться.','Возобновить',{title:'Возобновить начисление'}))return;
 doAct('nopen',{id,on:false,v:V_(id)},'Начисление возобновлено').catch(()=>{});
@@ -476,7 +515,7 @@ const counts=s.ntype=='w'?[1,2,3,4]:[1,2,3];
 return seg('n',counts.map(n=>[n,s.ntype=='w'?n+' нед.':n==1?'Месяц (30 дней)':n+' мес.']),Math.min(s.due_n||1,counts.length))
 }
 const selectedPeriod=o=>o.querySelector('[data-seg=term]')?{term:segv(o,'term')}:{n:+segv(o,'n')};
-const quoteDetails=q=>`${q.discount?'Скидка −'+money2(q.discount)+' · ':''}В пересчёте на неделю ${money2(q.weekly)} · период ${fmt(q.from)} – ${fmt(q.to)}${q.pen?' · неустойка '+money2(q.pen):''}${q.dl?' · долг '+money2(q.dl):''}${q.carry_pen?' · отдельно останется неустойка '+money2(q.carry_pen):''}`;
+const quoteDetails=(q,includeWeekly=true)=>`${q.discount?'Скидка −'+money2(q.discount)+' · ':''}${includeWeekly?'В пересчёте на неделю '+money2(q.weekly)+' · ':''}Период ${fmt(q.from)} – ${fmt(q.to)}${q.pen?' · неустойка '+money2(q.pen):''}${q.dl?' · долг '+money2(q.dl):''}${q.carry_pen?' · отдельно останется неустойка '+money2(q.carry_pen):''}`;
 async function payS(id){const r=G('rent',id),s=r.st,modes=[];
 if(can('pay_accept'))modes.push(['p','За период']);
 if(can('partial'))modes.push(['x','Частично']);
@@ -1314,6 +1353,7 @@ const ADMIN_GROUPS=[
     ['rent_note','Менять заметки по аренде','Добавлять и редактировать внутренние заметки'],
     ['rent_contract','Менять номер договора','Исправлять номер договора в карточке аренды'],
     ['rent_date','Исправлять дату оплаты','Сдвигать даты будущих платежей'],
+    ['rent_pause','Управлять паузами в аренде','Ставить аренду на паузу и назначать возобновление'],
     ['seize','Изымать велосипеды','Закрывать аренду с обнулением долга']]],
 ['Оплата',[
     ['pay_accept','Принимать оплату','Записывать оплату за период, по счёту и в погашение долга'],
@@ -1440,6 +1480,7 @@ const LA={
     'bill-paid':'Выставленный платёж закрыт','billpaid':'Ручная оплата по выставленному платежу засчитана',
     defer:'Назначена отсрочка',undefer:'Отсрочка снята',nopen:'Изменено начисление неустойки',waive:'Неустойка списана',
     'req-new':'Клиент запросил отсрочку',req:'Рассмотрена заявка на отсрочку',
+    rent_pause:'Запланирована пауза аренды',rent_resume:'Изменена дата возобновления аренды',rent_cancel_pause:'Отменена запланированная пауза',
     'return-request':'Клиент запланировал возврат','return-cancel':'Клиент отменил заявку на возврат',returnack:'Заявка на возврат просмотрена',
     discount:'Изменена скидка клиента','discount-used':'Скидка использована','discount-restored':'Скидка восстановлена',
     qr:'Выставлен QR для оплаты','qr-paid':'Банк подтвердил оплату по QR','qr-void':'QR для оплаты отменён',
@@ -1515,6 +1556,12 @@ function journalEntry([ts,tag,id,oldRaw,newRaw]){
             break;
         }
         case 'rentnote': logFields(details,['note'],a,b);break;
+        case 'rent_pause':
+        case 'rent_resume': {
+            const pause=(b.rental_pauses||[]).at(-1);
+            if(pause)details.push('Пауза с '+fmt(pause.from)+'. '+pauseResumeText(pause));
+            break;
+        }
         case 'discount': case 'discount-used': case 'discount-restored':
             logChanged(details,'Скидка',a.discount?.amt,b.discount?.amt,x=>x==null?'—':money2(x));
             if(b.discount?.note)details.push(b.discount.note);
@@ -1694,13 +1741,51 @@ return CBTN()+privacyLink+(info?`<footer class=client-requisites aria-label="Р�
 <div>${esc(info.city)}</div>
 </footer>`:'');
 }
-function cui(){const R=ME.rent,footer=clientFooter();$('#nav').style.display='none';let h=`<div class=chd><small>Аренда электровелосипеда</small><b>${esc(ME.fio||ME.name||'')}</b></div>`;
+function clientPaymentStatus(payment){
+    if(!payment)return '';
+    const pending=payment.status=='open',paid=payment.status=='paid',review=payment.status=='review';
+    const title=pending?'Ожидает оплаты':paid?(payment.until&&payment.until>=ME.today?'Оплачено по '+fmt(payment.until):'Оплата подтверждена'):
+        review?'Деньги поступили, платёж на проверке':payment.status=='reviewed'?'Платёж рассмотрен':'Ссылка больше не действует';
+    const period=payment.from&&payment.to?fmt(payment.from)+' – '+fmt(payment.to):
+        payment.term?termLabel(payment.term):payment.n?payment.n+' '+plural(payment.n,'период','периода','периодов'):'';
+    const check=pending?`<button class="btn sec blk" style="margin-top:10px" onclick="refreshClientPayment(this)">Проверить оплату</button>`:'';
+    return `<div class="cn ${paid?'t-ok':'t-bl'}"><div class=mid role=status>${title}</div><div class=mu>${money2(payment.amt)}${period?' · '+period:''}</div>${check}</div>`;
+}
+let clientPaymentRefresh=false;
+async function refreshClientPayment(button){
+    if(clientPaymentRefresh||ME?.role!='client')return;
+    const previous=ME.payment;
+    clientPaymentRefresh=true;
+    if(button)button.disabled=true;
+    try{
+        const fresh=await (button?api('/api/payment-check',{id:previous.id}):api('/api/me'));
+        if(fresh.role!='client'){location.reload();return}
+        if(ME.payment!==previous)return;
+        const changed=JSON.stringify(fresh)!==JSON.stringify(ME);
+        ME=fresh;lastLoad=Date.now();
+        if(changed)cui();
+        if(button&&fresh.payment?.status=='open')toast('Подтверждение оплаты ещё не получено');
+    }catch(error){if(button)uiAlert(error)}
+    finally{
+        clientPaymentRefresh=false;
+        if(button)button.disabled=false;
+    }
+}
+function clientReturnPanel(R){return `${R.return_request?`<div class="cn t-bl"><b>Возврат ${fmt(R.return_request.date)}</b>${QB('returnbike')}<div class=sm>${R.return_request.ack?'Заявка просмотрена':'Заявка отправлена'}. Аренда продолжается до фактического возврата.</div>${R.return_request.note?`<div class=sm>${tx2(R.return_request.note)}</div>`:''}<button class="btn sec blk" style="margin-top:10px" onclick="cReturn()">Изменить или отменить заявку</button></div>`:`<div class=cp><button class=tl onclick="cReturn()"><span class=gl>${ic('flag')}</span><span style="flex:1">Планирую вернуть велосипед</span>${QB('returnbike')}${ic('right','s')}</button></div>`}`}
+function cui(){const R=ME.rent,footer=clientFooter();$('#nav').style.display='none';let h=`<div class=chd><small>Аренда электровелосипеда</small><b>${esc(ME.fio||ME.name||'')}</b></div>`+clientPaymentStatus(ME.payment);
 if(ME.discount)h+=`<div class="note t-ok">${ic('receipt','s')}<div><b>Вам скидка ${money2(ME.discount.amt)}</b><br>На следующую оплату аренды за любой срок. Применится автоматически, максимум до стоимости аренды.</div></div>`;
 if(ME.refund_due)h+=`<div class=cn>${kv('К возврату от арендодателя',money2(ME.refund_due))}</div>`;
 if(!R){h+=ME.debt?`<div class="cn"><div class=mu>Долг по прошлой аренде</div><div class=big style="color:var(--ert)">${m(ME.debt)}</div><div class=mu>Свяжитесь с нами для оплаты.</div></div>`:`<div class=center>${ic('bike','l')}<h1>Аренды сейчас нет</h1><p>Когда вам выдадут велосипед, здесь появятся сроки и оплата.</p></div>`;$('#app').innerHTML=h+footer;return}
 if(R.waiting){$('#app').innerHTML=h+`<div class="cn"><div class=mid>Ждём возврата велосипеда</div><div class=mu>Начисления остановлены с ${dshort(R.waiting)}.</div></div>`+clientPayments(R)+footer;return}
-const s=R.st,pen=ME.pen,last=s.late==0&&s.left==0,dlate=s.dlate||0,L=Math.max(s.late,dlate);
-const top=L>0?[(s.pen||s.dpen||s.dl)?'t-er':'t-wa','alert',s.late>0?`Просрочка ${s.late} ${dayWord(s.late)}`:`Долг просрочен на ${dlate} ${dayWord(dlate)}`]:s.dl>0?['t-er','alert',`Долг ${m(s.dl)} — доплатите до ${dshort(s.ddue)}`]:last?['t-wa','clock',s.firstterm?'Сегодня нужно оплатить первый срок':'Сегодня последний оплаченный день']:['t-ok','check',`Оплачено ещё ${s.pdays} ${dayWord(s.pdays)}`];
+const s=R.st;
+if(s.pause){
+    const title=s.pause.active?'Аренда на паузе':'Пауза с '+fmt(s.pause.from);
+    const description=s.pause.resume?'Следующая оплата '+fmt(s.pause.resume):'Дата следующей оплаты пока не назначена.';
+    $('#app').innerHTML=h+`<div class="cn t-bl"><div class=mid>${title}</div><div class=mu>${description}</div></div>`+clientPayments(R)+clientReturnPanel(R)+footer;
+    return;
+}
+const pen=ME.pen,last=s.late==0&&s.left==0,dlate=s.dlate||0,L=Math.max(s.late,dlate);
+const top=L>0?[(s.pen||s.dpen||s.dl)?'t-er':'t-wa','alert',s.late>0?`Просрочка ${s.late} ${dayWord(s.late)}`:`Долг просрочен на ${dlate} ${dayWord(dlate)}`]:s.dl>0?['t-er','alert',`Долг ${m(s.dl)} — доплатите до ${dshort(s.ddue)}`]:last?['t-wa','clock',s.firstterm?'Сегодня нужно оплатить первый срок':s.resume_due?'Аренда возобновилась. Оплатите сегодня':'Сегодня последний оплаченный день']:['t-ok','check',`Оплачено ещё ${s.pdays} ${dayWord(s.pdays)}`];
 if(!(s.dl>0&&L==0))h+=`<div class="cb ${top[0]}"><span class=gl>${ic(top[1])}</span><span style="flex:1">${top[2]}</span>${QB(L>0?(s.late>0?'late':'debt'):s.dl>0?'debt':last?'next':'days')}</div>`;
 for(const b of R.bills||[])h+=`<div class="cn" style="border:2px solid var(--pine)"><div class=mu>Вам выставлен платёж ${b.kind=='debt'?'в счёт долга':'за аренду'}${QB('bill')}</div><div class=big style="margin-top:4px">${m(b.amt)}</div>${b.partial_due?`<div class=mu>Если оплатить сегодня, остаток нужно внести до ${dshort(b.partial_due)} включительно.</div>`:''}${ME.qr?`<button class="btn blk" style="margin-top:12px" onclick="cBill('${b.id}')">${ic('receipt','s')}Оплатить</button>`:`<div class=mu>Оплатите, как договорились.</div>`}</div>`;
 if(s.dl>0)h+=`<div class="cn dcard"><div class=mu>${dlate>0?`Долг — срок доплаты был ${dshort(s.ddue)}`:`Долг — доплатить до ${dshort(s.ddue)} включительно`}${QB('debt')}</div><div class=big style="margin-top:4px;color:var(--ert)">${m(s.dl)}</div>
@@ -1717,7 +1802,7 @@ h+=`</div>`;
 if(!s.nopen)h+=`<div class=sub style="margin:6px 26px 0">При полной неоплате первые два дня просрочки без неустойки. С третьего дня — ${pen}% от платежа в день.</div>`;
 h+=`<div class=cp>${ME.qr||ME.discount?`<button class=tl onclick="cPay()"><span class=gl>${ic('receipt')}</span><span style="flex:1">${ME.qr?'Оплатить аренду':'Посмотреть оплату со скидкой'}</span>${QB('qr')}${ic('right','s')}</button>`:`<div class="note t-n" style="margin:12px 0 0">${ic('receipt','s')}<div>Оплата онлайн скоро появится. Пока оплачивайте так, как договорились.</div></div>`}
 </div>${clientPayments(R)}
-${R.return_request?`<div class="cn t-bl"><b>Возврат ${fmt(R.return_request.date)}</b>${QB('returnbike')}<div class=sm>${R.return_request.ack?'Заявка просмотрена':'Заявка отправлена'}. Аренда продолжается до фактического возврата.</div>${R.return_request.note?`<div class=sm>${tx2(R.return_request.note)}</div>`:''}<button class="btn sec blk" style="margin-top:10px" onclick="cReturn()">Изменить или отменить заявку</button></div>`:`<div class=cp><button class=tl onclick="cReturn()"><span class=gl>${ic('flag')}</span><span style="flex:1">Планирую вернуть велосипед</span>${QB('returnbike')}${ic('right','s')}</button></div>`}
+${clientReturnPanel(R)}
 ${ME.debt?`<div class="note t-er">${ic('alert','s')}<div>Долг по прошлой аренде: <b>${m(ME.debt)}</b></div></div>`:''}`;
 $('#app').innerHTML=h+footer}
 let clientPaymentBusy=false;
@@ -1753,6 +1838,10 @@ async function copySafariPayment(url){
 }
 async function cAfter(qid,title,copyForSafari=false){
     const q=await api('/api/qr/'+qid);
+    if(q.payment){
+        ME.payment=q.payment;
+        cui();
+    }
     if(q.status=='open'){
         if(copyForSafari)return copySafariPayment(q.payload);
         if(typeof T.openLink==='function'&&!String(T.platform||'').startsWith('web')){
@@ -1787,23 +1876,34 @@ async function cPayAmount(params,title){
 }
 function cBill(bid){return clientPayment(()=>cPayAmount({bill:bid},'Выставленный платёж'))}
 function cDebt(){return clientPayment(()=>cPayAmount({debtonly:1},'Доплата долга'))}
+function clientWeeklyDetails(quote){
+    const days=diff(quote.to,quote.from)+1;
+    const months=quote.periods.filter(period=>diff(period.to,period.from)+1===LEN.m).length;
+    const freeDays=3*months;
+    const weekly=freeDays?quote.rent_amt*7/(days-freeDays):quote.weekly;
+    return money2(weekly)+' в неделю'+(freeDays?` + ${freeDays} ${dayWord(freeDays)} бесплатно (входят в срок ${days} ${dayWord(days)})`:'');
+}
 async function qrPeriodS(s,terms,call,onQr,onlyDebt){
 const client=ME.role=='client',caption=client?'Оплатить':'Создать ссылку на оплату';
 const safari=client&&ME.qr&&isIOS();
 let payment,closed=false,copyForSafari=false;
 await sheet(`<h3>Оплата аренды</h3><p>Сумма рассчитана на сегодня.</p>
 ${safari?'<p class=sm>Если банк не открывается на iPhone или iPad, скопируйте ссылку на оплату и вставьте её в Safari.</p>':''}<div class=fld><span>Период оплаты</span>${paymentOptions(s,terms)}</div>
+${client?'<div class="sm rate-weekly" data-client-weekly aria-live="polite"></div>':''}
 ${s.dl>0?`<label class=sw style="padding:14px 0 0"><span class=tx><b>Вместе с долгом ${onlyDebt?'':QB('withdebt')}</b><span>Долг ${money2(s.dl)}</span></span><input type=checkbox id=wd checked></label>`:''}
 <div class=pv><div class=sm>К оплате</div><div class=big id=qa>…</div><div class=sm id=qd></div></div>
 ${client&&ME.qr?receiptEmailField():''}<button class="btn blk lg" data-y disabled>${caption}</button>
 ${safari?'<button class="btn sec blk" data-safari disabled>Скопировать ссылку для Safari</button>':''}
 ${s.dl>0&&onlyDebt?'<button class="btn sec blk" data-d>Оплатить только долг</button>':''}<button class="btn sec blk" data-n>Отмена</button>`,(o,d)=>{
-const y=o.querySelector('[data-y]'),w=o.querySelector('#wd'),copy=o.querySelector('[data-safari]');
+const y=o.querySelector('[data-y]'),w=o.querySelector('#wd'),copy=o.querySelector('[data-safari]'),
+    weekly=o.querySelector('[data-client-weekly]');
 const params=()=>({...selectedPeriod(o),debt:!!w?.checked});
 let seq=0,shown,busy=false;
 const upd=async()=>{const req=++seq;y.disabled=true;if(copy)copy.disabled=true;
+if(weekly)weekly.textContent='';
 try{const q=await call('quote',params());if(req!=seq)return;
-shown=q;o.querySelector('#qa').textContent=money2(q.amt);o.querySelector('#qd').textContent=quoteDetails(q);y.textContent=q.amt==0?'Применить скидку':caption;y.disabled=busy||(client&&!ME.qr&&q.amt>0);if(copy)copy.disabled=y.disabled||q.amt<=0}
+shown=q;if(weekly)weekly.textContent=clientWeeklyDetails(q);
+o.querySelector('#qa').textContent=money2(q.amt);o.querySelector('#qd').textContent=quoteDetails(q,!weekly);y.textContent=q.amt==0?'Применить скидку':caption;y.disabled=busy||(client&&!ME.qr&&q.amt>0);if(copy)copy.disabled=y.disabled||q.amt<=0}
 catch(e){if(req==seq){o.querySelector('#qa').textContent='—';o.querySelector('#qd').textContent=e}}};
 wireSeg(o,upd);upd();if(w)w.onchange=upd;o.querySelector('[data-n]').onclick=()=>d();
 const debtBtn=o.querySelector('[data-d]');if(debtBtn)debtBtn.onclick=()=>{d();onlyDebt()};
