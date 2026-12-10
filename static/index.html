@@ -1316,7 +1316,7 @@ return bk()+hd('Настройки')+`<div class=form><h3>Тарифы по ум
 <h3>Интернет-эквайринг Точки</h3><div class="note ${t.on?'t-ok':'t-wa'}" style="margin:8px 0">${ic(t.on?'check':'alert','s')}<div>${t.on?'Настройки заполнены. Проверьте создание ссылки.':'Укажите код клиента и сохраните настройки.'}</div></div>
 ${f('tc','Код клиента Точки (customerCode)',t.customer||'','text')}
 <button type=button class="btn sec" onclick="findTochkaCustomer(this)">Найти код клиента</button>
-${f('tm','ID точки интернет-эквайринга (если точек несколько)',t.retailer||'','text')}
+${f('tm','Merchant ID точки интернет-эквайринга (если точек несколько)',t.retailer||'','text')}
 <label class=fld><span>JWT для Точка.API</span><input id=tj type=password placeholder="${t.jwt?'сохранён — оставьте пустым, чтобы не менять':'вставьте токен'}"></label>
 <label class=sw><span>Банковская карта</span><input type=checkbox id=mode-card ${t.modes?.includes('card')?'checked':''}></label>
 <label class=sw><span>СБП</span><input type=checkbox id=mode-sbp ${t.modes?.includes('sbp')?'checked':''}></label>
