@@ -937,6 +937,31 @@ def tochka_customers():
     return list(dict.fromkeys(x['customerCode'] for x in rows if isinstance(x,dict)
                               and x.get('customerType')=='Business'
                               and re.fullmatch(r'[A-Za-z0-9]{1,9}',str(x.get('customerCode') or ''))))
+def log_tochka_payment_424(error,path,link_id):
+    details={'method':'POST','path':path,'paymentLinkId':link_id}
+    for header in ('x-request-id','x-correlation-id'):
+        value=error.headers.get(header,'') if error.headers else ''
+        if re.fullmatch(r'[A-Za-z0-9-]{8,64}',value):
+            details[header]=value
+    try:
+        body=json.loads(error.read(8192))
+    except (OSError,ValueError):
+        body={}
+    finally:
+        error.close()
+    if isinstance(body,dict):
+        errors=body.get('Errors',body.get('errors'))
+        rows=[body]+(errors[:5] if isinstance(errors,list) else [])
+        codes=[]
+        for row in rows:
+            if not isinstance(row,dict):continue
+            for field in ('Code','code','ErrorCode','errorCode'):
+                value=str(row.get(field,''))
+                if re.fullmatch(r'(?:[A-Za-z][A-Za-z0-9_-]{0,63}|[0-9]{1,6})',value) and value not in codes:
+                    codes.append(value)
+        if codes:details['bankCodes']=codes
+    print('tochka acquiring create HTTP 424',json.dumps(details,ensure_ascii=True),flush=True)
+
 def qr_make(amt,purpose,receipt_email=None):
     t=tq()
     if not t:raise Bad('Заполните настройки интернет-эквайринга Точки.')
@@ -960,6 +985,11 @@ def qr_make(amt,purpose,receipt_email=None):
         if not payload or not isinstance(operation_id,str) or not operation_id:raise ValueError('payment response')
         return {'id':operation_id,'payload':payload,'img':None}
     except urllib.error.HTTPError as e:
+        if e.code==424:
+            link_id=data['paymentLinkId']
+            log_tochka_payment_424(e,path,link_id)
+            what='ссылку на оплату с чеком' if receipt_email else 'ссылку на оплату'
+            raise Bad(f'Точка не смогла создать {what}. Если ошибка повторится, сообщите в прокат код {link_id}.') from None
         print('tochka acquiring create HTTP',e.code)
         if e.code==403:raise Bad('Точка запретила создание ссылки. Проверьте право MakeAcquiringOperation у JWT.') from None
         raise Bad(f'Точка вернула HTTP {e.code} при создании ссылки.') from None
