@@ -292,7 +292,7 @@ const G=(k,id)=>S&&id&&S.docs[k][id]?{id,...S.docs[k][id]}:null;
 const isOwner=()=>ME&&ME.role=='owner',can=p=>isOwner()||!!(ME&&(ME.perms||[]).includes(p)),fin=()=>can('reports');
 const TODAY=()=>S?S.today:ME?.today||new Date().toISOString().slice(0,10);
 const TY={w:'неделя',w2:'2 недели',w3:'3 недели',m:'месяц'},TYA={...TY,w:'неделю'},TY2={w:'нед.',m:'мес.'},LEN={w:7,w2:14,w3:21,m:30};
-const MONTH_FREE_DAYS=3;
+const MONTH_RATE_WEEKS=4,MONTH_FREE_DAYS=3;
 const TERMS=[['w','1 неделя'],['w2','2 недели'],['w3','3 недели'],['m','Месяц (30 дней)']];
 const termLabel=t=>TERMS.find(([k])=>k==t)?.[1]||'';
 const money2=n=>Number(n).toLocaleString('ru',{maximumFractionDigits:2})+'\u00A0₽';
@@ -516,7 +516,7 @@ const counts=s.ntype=='w'?[1,2,3,4]:[1,2,3];
 return seg('n',counts.map(n=>[n,s.ntype=='w'?n+' нед.':n==1?'Месяц (30 дней)':n+' мес.']),Math.min(s.due_n||1,counts.length))
 }
 const selectedPeriod=o=>o.querySelector('[data-seg=term]')?{term:segv(o,'term')}:{n:+segv(o,'n')};
-const quoteDetails=(q,includeWeekly=true)=>`${q.discount?'Скидка −'+money2(q.discount)+' · ':''}${includeWeekly?'В пересчёте на неделю '+money2(q.weekly)+' · ':''}Период ${fmt(q.from)} – ${fmt(q.to)}${q.pen?' · неустойка '+money2(q.pen):''}${q.dl?' · долг '+money2(q.dl):''}${q.carry_pen?' · отдельно останется неустойка '+money2(q.carry_pen):''}`;
+const quoteDetails=(q,includeWeekly=true)=>`${q.discount?'Скидка −'+money2(q.discount)+' · ':''}${includeWeekly?quoteWeeklyDetails(q)+' · ':''}Период ${fmt(q.from)} – ${fmt(q.to)}${q.pen?' · неустойка '+money2(q.pen):''}${q.dl?' · долг '+money2(q.dl):''}${q.carry_pen?' · отдельно останется неустойка '+money2(q.carry_pen):''}`;
 async function payS(id){const r=G('rent',id),s=r.st,modes=[];
 if(can('pay_accept'))modes.push(['p','За период']);
 if(can('partial'))modes.push(['x','Частично']);
@@ -605,9 +605,7 @@ doAct('undefer',{id,v:V_(id)},'Отсрочка снята').catch(()=>{});
 function weeklyRate(amount,key){
     const value=Number(amount);
     if(value<1||!Number.isFinite(value))return '—';
-    const freeDays=key==='m'?MONTH_FREE_DAYS:0;
-    const weekly=money2(value*7/(LEN[key]-freeDays))+' в неделю';
-    return freeDays?weekly+` · ${LEN[key]-freeDays} платных дней + ${freeDays} дня бесплатно`:weekly;
+    return key==='m'?weeklyCaption(value/MONTH_RATE_WEEKS,1):weeklyCaption(value*7/LEN[key]);
 }
 function rateFields(rates,required=false,weekly=false){
 return `<div class=f2>${TERMS.map(([key,label])=>`<label class=fld><span>${label}, ₽</span><input type=number min=1 step=0.01 inputmode=decimal ${required?'required':''} data-rate="${key}" value="${esc(rates[key]??'')}">${weekly?`<small class="sm mu rate-weekly" data-weekly="${key}">${weeklyRate(rates[key],key)}</small>`:''}</label>`).join('')}</div>`;
@@ -1880,12 +1878,16 @@ async function cPayAmount(params,title){
 }
 function cBill(bid){return clientPayment(()=>cPayAmount({bill:bid},'Выставленный платёж'))}
 function cDebt(){return clientPayment(()=>cPayAmount({debtonly:1},'Доплата долга'))}
-function clientWeeklyDetails(quote){
-    const days=diff(quote.to,quote.from)+1;
-    const months=quote.periods.filter(period=>diff(period.to,period.from)+1===LEN.m).length;
+function weeklyCaption(weekly,months=0){
     const freeDays=MONTH_FREE_DAYS*months;
-    const weekly=freeDays?quote.rent_amt*7/(days-freeDays):quote.weekly;
-    return money2(weekly)+' в неделю'+(freeDays?` + ${freeDays} ${dayWord(freeDays)} бесплатно (входят в срок ${days} ${dayWord(days)})`:'');
+    return money2(weekly)+' в неделю'+(freeDays?` + ${freeDays} ${dayWord(freeDays)} бесплатно`:'');
+}
+function quoteWeeklyDetails(quote){
+    const lengths=quote.periods.map(period=>diff(period.to,period.from)+1);
+    const months=lengths.filter(days=>days===LEN.m).length;
+    if(!months)return weeklyCaption(quote.weekly);
+    const weeks=lengths.reduce((sum,days)=>sum+(days===LEN.m?MONTH_RATE_WEEKS:days/7),0);
+    return weeklyCaption(quote.rent_amt/weeks,months);
 }
 async function qrPeriodS(s,terms,call,onQr,onlyDebt){
 const client=ME.role=='client',caption=client?'Оплатить':'Создать ссылку на оплату';
@@ -1906,7 +1908,7 @@ let seq=0,shown,busy=false;
 const upd=async()=>{const req=++seq;y.disabled=true;if(copy)copy.disabled=true;
 if(weekly)weekly.textContent='';
 try{const q=await call('quote',params());if(req!=seq)return;
-shown=q;if(weekly)weekly.textContent=clientWeeklyDetails(q);
+shown=q;if(weekly)weekly.textContent=quoteWeeklyDetails(q);
 o.querySelector('#qa').textContent=money2(q.amt);o.querySelector('#qd').textContent=quoteDetails(q,!weekly);y.textContent=q.amt==0?'Применить скидку':caption;y.disabled=busy||(client&&!ME.qr&&q.amt>0);if(copy)copy.disabled=y.disabled||q.amt<=0}
 catch(e){if(req==seq){o.querySelector('#qa').textContent='—';o.querySelector('#qd').textContent=e}}};
 wireSeg(o,upd);upd();if(w)w.onchange=upd;o.querySelector('[data-n]').onclick=()=>d();
