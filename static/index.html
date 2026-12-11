@@ -1036,15 +1036,17 @@ return hd('Финансы')+`<div class=seg>${tabs.map(([k,n])=>`<button class="
 function statistics(){const[a,z,lbl]=range(),M=money(a,z);
 const cats=new Map();
 for(const e of M.ex)cats.set(e.cat,(cats.get(e.cat)||0)+e.amt);
-const costs=[['Комиссии',M.commissions]];
-costs.push(...[...cats].sort((x,y)=>y[1]-x[1]));
+const costs=[...cats].sort((x,y)=>y[1]-x[1]);
 if(M.ref)costs.push(['Возвраты клиентам',M.ref]);
 let h=`<div class=seg>${[['m','Месяц'],['y','Год'],['all','Всё время']].map(([k,n])=>`<button class="${FIN.mode==k?'on':''}" onclick="FIN={mode:'${k}',off:0};render()">${n}</button>`).join('')}</div>`;
 if(FIN.mode!='all')h+=`<div style="display:flex;align-items:center;justify-content:space-between;margin:4px 16px"><button class=ib onclick="FIN.off--;render()">${ic('left')}</button><b style="font-size:18px">${esc(lbl)}</b><button class=ib onclick="FIN.off++;render()" ${FIN.off>=0?'disabled style="opacity:.3"':''}>${ic('right')}</button></div>`;
 h+=`<div class="card tint"><div class=sm>Прибыль от аренды и продаж</div><div class=big style="color:${M.net<0?'var(--ert)':'var(--pine)'}">${money2(M.net)}</div><div class=sm>поступления от аренды и продажи за вычетом комиссий, возвратов и текущих расходов</div></div>
 <div class=card>${kv('Получено всего',money2(M.inc+M.sale))}${M.saleCount?kv('Продажа электро.',money2(M.sale)):''}${kv('Аренда по СБП',money2(M.qr))}${M.card?kv('Аренда картой',money2(M.card)):''}${kv('Аренда переводом',money2(M.transfer))}${kv('Аренда наличными',money2(M.cash))}${kv('В том числе неустойка',money2(M.penalties))}
 <details class="fold fin-exp"><summary class=kv><span>${ic('right','s')}Расходы</span><b>${M.expensesTotal?'−':''}${money2(M.expensesTotal)}</b></summary>
-<div class=fin-detail>${costs.map(([k,v])=>kv(k,money2(v))).join('')}</div></details>${kv('Прибыль от аренды и продаж',money2(M.net))}</div>
+<div class=fin-detail>
+<details class="fold fin-commissions"><summary class=kv><span>${ic('right','s')}Комиссии</span><b>${money2(M.commissions)}</b></summary>
+<div class=fin-detail>${kv('Налог',money2(M.tax))}${kv('Эквайринг',money2(M.acq))}${kv('Чеки',money2(M.receipt))}</div></details>
+${costs.map(([k,v])=>kv(k,money2(v))).join('')}</div></details>${kv('Прибыль от аренды и продаж',money2(M.net))}</div>
 ${M.review?`<div class=card>${kv('Поступления на проверке',money2(M.review))}<div class=sm>Войдёт в прибыль после зачёта платежей.</div></div>`:''}${M.reviewUndated?`<div class=card>${kv('Оплаты к сверке по выписке',money2(M.reviewUndated))}<div class=sm>Дата поступления пока неизвестна. Сумма не включена в итог периода.</div></div>`:''}<div class=card>${kv('Закупка велосипедов',m(M.buy))}${kv('Результат с учётом закупки',money2(M.cashflow))}${M.wo?kv('Недополучено (изъятия)',m(M.wo)):''}</div>`;
 let rows=[];if(FIN.mode!='m'){const ys=FIN.mode=='y'?[a.slice(0,4)]:[...new Set(M.pays.map(p=>p.d.slice(0,4)))].sort();for(const y of ys)for(let k=1;k<=12;k++){const p=`${y}-${String(k).padStart(2,'0')}`;if(p>TODAY().slice(0,7))break;const v=M.pays.filter(x=>x.d.startsWith(p)).reduce((s,x)=>s+x.a,0);if(FIN.mode=='all'&&!v&&!rows.length)continue;
 const off=(+y-+TODAY().slice(0,4))*12+k-+TODAY().slice(5,7);rows.push([`${MN[k-1].slice(0,3)}${FIN.mode=='all'?' '+y.slice(2):''}`,v,`FIN={mode:'m',off:${off}};render()`])}}
