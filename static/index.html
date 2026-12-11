@@ -292,6 +292,7 @@ const G=(k,id)=>S&&id&&S.docs[k][id]?{id,...S.docs[k][id]}:null;
 const isOwner=()=>ME&&ME.role=='owner',can=p=>isOwner()||!!(ME&&(ME.perms||[]).includes(p)),fin=()=>can('reports');
 const TODAY=()=>S?S.today:ME?.today||new Date().toISOString().slice(0,10);
 const TY={w:'неделя',w2:'2 недели',w3:'3 недели',m:'месяц'},TYA={...TY,w:'неделю'},TY2={w:'нед.',m:'мес.'},LEN={w:7,w2:14,w3:21,m:30};
+const MONTH_FREE_DAYS=3;
 const TERMS=[['w','1 неделя'],['w2','2 недели'],['w3','3 недели'],['m','Месяц (30 дней)']];
 const termLabel=t=>TERMS.find(([k])=>k==t)?.[1]||'';
 const money2=n=>Number(n).toLocaleString('ru',{maximumFractionDigits:2})+'\u00A0₽';
@@ -602,8 +603,11 @@ if(!await uiConfirm('Снять действующую отсрочку по э�
 doAct('undefer',{id,v:V_(id)},'Отсрочка снята').catch(()=>{});
 }
 function weeklyRate(amount,key){
-const value=Number(amount);
-return value>=1&&Number.isFinite(value)?money2(value*7/LEN[key])+' в неделю':'—';
+    const value=Number(amount);
+    if(value<1||!Number.isFinite(value))return '—';
+    const freeDays=key==='m'?MONTH_FREE_DAYS:0;
+    const weekly=money2(value*7/(LEN[key]-freeDays))+' в неделю';
+    return freeDays?weekly+` · ${LEN[key]-freeDays} платных дней + ${freeDays} дня бесплатно`:weekly;
 }
 function rateFields(rates,required=false,weekly=false){
 return `<div class=f2>${TERMS.map(([key,label])=>`<label class=fld><span>${label}, ₽</span><input type=number min=1 step=0.01 inputmode=decimal ${required?'required':''} data-rate="${key}" value="${esc(rates[key]??'')}">${weekly?`<small class="sm mu rate-weekly" data-weekly="${key}">${weeklyRate(rates[key],key)}</small>`:''}</label>`).join('')}</div>`;
@@ -1303,7 +1307,7 @@ ${BOT_INFO_FIELDS.map(([field,label,type])=>`<label class=fld><span>${label}</sp
 </details>`;
 }
 function settings(){const c=S.cfg,t=c.tochka||{};const f=(id,l,v,ty='number')=>`<label class=fld><span>${l}</span><input id=${id} type=${ty} ${ty=='number'?'inputmode=decimal':''} value="${esc(v)}"></label>`;
-return bk()+hd('Настройки')+`<div class=form><h3>Тарифы по умолчанию</h3><div id=default-rates>${rateFields(c.renewal_rates,true)}</div>
+return bk()+hd('Настройки')+`<div class=form><h3>Тарифы по умолчанию</h3><div id=default-rates>${rateFields(c.renewal_rates,true,true)}</div>
 <h3>Неустойка</h3>${f('sp','Неустойка, % от платежа в день',c.pen)}
 <div class=sub style="margin:8px 4px">После срока оплаты есть два дня без неустойки. При частичной оплате в эти дни ещё два дня даются на остаток, максимум четыре дня после срока. Новая ставка действует со следующего дня по Москве.</div>
 <h3>Архив клиентов</h3>${f('sar','Отправлять в архив после стольких дней без аренды (0 — не отправлять)',c.archdays)}
@@ -1879,7 +1883,7 @@ function cDebt(){return clientPayment(()=>cPayAmount({debtonly:1},'Доплат�
 function clientWeeklyDetails(quote){
     const days=diff(quote.to,quote.from)+1;
     const months=quote.periods.filter(period=>diff(period.to,period.from)+1===LEN.m).length;
-    const freeDays=3*months;
+    const freeDays=MONTH_FREE_DAYS*months;
     const weekly=freeDays?quote.rent_amt*7/(days-freeDays):quote.weekly;
     return money2(weekly)+' в неделю'+(freeDays?` + ${freeDays} ${dayWord(freeDays)} бесплатно (входят в срок ${days} ${dayWord(days)})`:'');
 }
@@ -1942,6 +1946,13 @@ async function claim(tok){try{await api('/api/claim',{tok,phone:$('#ph').value})
 /* ---------- запуск */
 const SCR={today,park,bike,rent,issue,clients,client,carch,fin:finS,more,unkL,settings,admins,backup,logS,bankReconcile};
 SCR.issue.after=()=>{wireSeg($('#issue-form'),isUpd);isUpd()};
+SCR.settings.after=()=>{
+    const rates=$('#default-rates');
+    rates.addEventListener('input',event=>{
+        const key=event.target.dataset.rate;
+        if(key)rates.querySelector(`[data-weekly="${key}"]`).textContent=weeklyRate(event.target.value,key);
+    });
+};
 (async()=>{if(!T.initData){$('#app').innerHTML=`<div class=center>${ic('lock','l')}<h1>Откройте в Telegram</h1><p>Приложение работает только внутри Telegram через бота.</p></div>`;return}
 try{ME=await api('/api/me')}catch(e){$('#app').innerHTML=`<div class=center>${ic('alert','l')}<h1>Нет связи</h1><p>Не удалось связаться с сервером. Попробуйте позже.</p></div>`;return}
 if(ME.role=='owner'||ME.role=='admin'){$('#nav').style.display='';await load();render();return}
