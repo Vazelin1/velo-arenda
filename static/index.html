@@ -1111,15 +1111,23 @@ return result;
 function paymentDisciplinePanel(rents){const p=paymentDiscipline(rents),percent=p.known?Math.round(100*p.onTime/p.known):null;
 return `<h2 class=sec>Платёжная дисциплина</h2><div class="card payment-discipline">${p.known?`${kv('Полных оплат с известным сроком',String(p.known))}${kv('В срок или заранее',p.onTime+' · '+percent+'%')}${kv('С опозданием',String(p.late))}${p.late?`${kv('Среднее опоздание',(p.lateDays/p.late).toLocaleString('ru',{maximumFractionDigits:1})+' дн.')}${kv('Максимальное опоздание',p.maxLate+' '+dayWord(p.maxLate))}`:''}`:`<div class="sm mu">Пока нет полных оплат с сохранённым сроком платежа.</div>`}${p.partial?kv('Частичных оплат',String(p.partial)):''}${p.completedPartial?kv('Периодов закрыто доплатой',String(p.completedPartial)):''}${p.free?kv('Периодов полностью за скидку',String(p.free)):''}${p.unknown?kv('Оплат без сохранённого срока',String(p.unknown)):''}${p.last?kv('Последняя оплата',fmt(p.last)):''}${p.currentLate?kv('Текущая просрочка',p.currentLate+' '+dayWord(p.currentLate)):''}</div><div class=sub>Своевременность считается по дате полной оплаты, в том числе после доплаты. Старые записи без сохранённого срока показаны отдельно.</div>`;
 }
-let forecastDays=7;
+let forecastPeriod='week';
+function selectForecastPeriod(period){
+    const expanded=$('.forecast-payments').open;
+    forecastPeriod=period;
+    render(true);
+    $('.forecast-payments').open=expanded;
+}
 function receiptForecast(){const f=S?.forecast;
 if(!f)return `<h2 class=sec>Прогноз поступлений</h2><div class=card>${empty('Прогноз появится после обновления данных','cal')}</div>`;
-const end=addD(f.from,forecastDays-1),rows=f.rows.filter(x=>x.date<=end),groups=new Map();
+const end=forecastPeriod==='week'?f.week_to:f.month_to;
+const rows=f.rows.filter(x=>x.date<=end),groups=new Map();
 for(const row of rows){if(!groups.has(row.date))groups.set(row.date,[]);groups.get(row.date).push(row)}
-return `<h2 class=sec>Прогноз поступлений</h2><div class=stt style="grid-template-columns:repeat(2,1fr)"><div><b>${money2(f.total7)}</b><span>ближайшие 7 дней</span></div><div><b>${money2(f.total30)}</b><span>ближайшие 30 дней</span></div></div>
-<div class=sub>С ${fmt(f.from)}. По базовым тарифам действующих аренд, с учётом разовой скидки и планируемого возврата. Продление аренды предполагается. Суммы до комиссий; будущая неустойка и новые выдачи не включены.</div>
+return `<h2 class=sec>Прогноз поступлений</h2><div class=stt style="grid-template-columns:repeat(2,1fr)"><div><b>${money2(f.total7)}</b><span>ближайшие 7 дней</span></div><div><b>${money2(f.total_month)}</b><span>до конца месяца</span></div></div>
+<div class=sub>По базовым тарифам действующих аренд, с учётом разовой скидки и планируемого возврата. Продление аренды предполагается. Суммы до комиссий; будущая неустойка и новые выдачи не включены.</div>
 ${f.overdue||f.closed_debt?`<div class=card>${f.overdue?kv('Уже прошёл срок оплаты',money2(f.overdue)):''}${f.closed_debt?kv('Долги по закрытым арендам',money2(f.closed_debt)):''}<div class="sm mu">Эти суммы не включены в прогноз будущих поступлений.</div></div>`:''}
-<div class=seg>${[7,30].map(days=>`<button class="${forecastDays==days?'on':''}" onclick="forecastDays=${days};render(true)">${days} дней</button>`).join('')}</div>
+<div class=seg>${[['week','7 дней'],['month','До конца месяца']].map(([period,label])=>`<button class="${forecastPeriod===period?'on':''}" onclick="selectForecastPeriod('${period}')">${label}</button>`).join('')}</div>
+<div class=sub>С ${fmt(f.from)} по ${fmt(end)} включительно.</div>
 <details class="fold forecast-payments"><summary class=card><span>Платежи по дням</span><b>${rows.length}</b></summary>${rows.length?[...groups].map(([date,list])=>`<h3 class=sec>${fmt(date)} · ${money2(list.reduce((sum,x)=>sum+x.amt,0))}</h3><div class=grp>${list.map(x=>`<button class=row onclick="go('rent','${x.rent}')"><span class=tx><b>${esc(x.client)}</b><span>${esc(x.bike)} · ${x.kind=='debt'?'доплата долга':'аренда'}</span></span><span class=rt><b>${money2(x.amt)}</b></span></button>`).join('')}</div>`).join(''):`<div class=grp>${empty('Платежей по графику в этом периоде нет','receipt')}</div>`}</details>${f.skipped?`<div class=sub>Для ${f.skipped} ${plural(f.skipped,'аренды','аренд','аренд')} не хватает данных для прогноза.</div>`:''}`;
 }
 function outcomeRow(label,stats){

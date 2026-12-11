@@ -2,6 +2,7 @@ import ssl
 """Аренда электровелосипедов: сервер Telegram mini app.
 Вся бизнес-логика (периоды, неустойка, отсрочки, оплаты, возвраты) считается здесь, интерфейс только показывает и вызывает действия."""
 import os,re,json,hmac,hashlib,sqlite3,threading,time,secrets,urllib.request,urllib.error,urllib.parse,datetime as dt
+from calendar import monthrange
 from decimal import Decimal,ROUND_HALF_UP,InvalidOperation
 from html import escape
 from http.server import ThreadingHTTPServer,BaseHTTPRequestHandler
@@ -860,9 +861,12 @@ def return_settlement(r,returned):
 def active_of(field,val):
     for i,r in kind('rent'):
         if r.get('status')=='active' and r.get(field)==val:return i,r
-def receipt_forecast(on=None,days=30):
+def receipt_forecast(on=None):
     """Поступления по базовому графику активных аренд, без будущей неустойки и новых выдач."""
-    on=on or today();end=on+dt.timedelta(days=days-1)
+    on=on or today()
+    week_end=on+dt.timedelta(days=6)
+    month_end=on.replace(day=monthrange(on.year,on.month)[1])
+    end=max(week_end,month_end)
     rows=[];overdue=0;closed_debt=0;skipped=0
     for rid,r in kind('rent'):
         if r.get('status')!='active':
@@ -897,9 +901,11 @@ def receipt_forecast(on=None,days=30):
             rows.extend(rent_rows)
         except (Bad,KeyError,ValueError,TypeError,OverflowError):skipped+=1
     rows.sort(key=lambda x:(x['date'],x['client'],x['rent']))
-    seven=on+dt.timedelta(days=6)
-    return {'from':str(on),'to':str(end),'rows':rows,'total7':cash(sum(x['amt'] for x in rows if x['date']<=str(seven))),
-            'total30':cash(sum(x['amt'] for x in rows)),'overdue':cash(overdue),'closed_debt':cash(closed_debt),'skipped':skipped}
+    week_to,month_to=str(week_end),str(month_end)
+    return {'from':str(on),'week_to':week_to,'month_to':month_to,'rows':rows,
+            'total7':cash(sum(x['amt'] for x in rows if x['date']<=week_to)),
+            'total_month':cash(sum(x['amt'] for x in rows if x['date']<=month_to)),
+            'overdue':cash(overdue),'closed_debt':cash(closed_debt),'skipped':skipped}
 # ---------- Интернет-эквайринг Точки ----------
 POLL=threading.Lock()
 CLIENT_PAYMENT_CHECKS={}
