@@ -459,7 +459,7 @@ def pstart(r,k):
     for j in range(1,k):
         s+=dt.timedelta(days=durations[j] if j in durations else TERM_DAYS[plan(r,j)[0]])
     for pause in r.get('rental_pauses') or []:
-        if pause['k']<=k and pause.get('resume'):s+=D(pause['resume'])-D(pause['from'])
+        if pause['k']<=k and pause.get('resume'):s+=rental_pause_shift(pause)
     return s
 def paidn(r):return r.get('base',0)+sum(p.get('n',0) for p in r.get('pays') or [])
 def next_rental_pause(r,k):
@@ -467,6 +467,35 @@ def next_rental_pause(r,k):
 def pending_rental_pause(r,on):
     pause=next_rental_pause(r,paidn(r)+1)
     if pause and (not pause.get('resume') or on<D(pause['resume'])):return pause
+def rental_pause_shift(pause):
+    start=D(pause.get('effective_from') or pause['from'])
+    return max(dt.timedelta(),D(pause['resume'])-start)
+
+def rental_pause_start_range(r,k,pause,on):
+    issued=D(r.get('issued') or r['start'])
+    earliest=min(issued,on-dt.timedelta(days=7))
+    if pause:
+        earliest=min(earliest,D(pause['from']))
+    earliest=max([earliest]+[
+        D(window['resume']) for window in r.get('rental_pauses') or []
+        if window['k']<k and window.get('resume')
+    ])
+    boundary=pstart(r,k)
+    if pause and pause.get('resume'):
+        boundary-=rental_pause_shift(pause)
+    return earliest,boundary
+
+def set_rental_pause_start(r,k,pause,value,on):
+    earliest,boundary=rental_pause_start_range(r,k,pause,on)
+    start=day(value or (pause['from'] if pause else boundary))
+    if not earliest<=start<=boundary:
+        raise Bad(f'Начало паузы можно выбрать с {dm(earliest)} по {dm(boundary)}.')
+    effective=max(start,D(r.get('issued') or r['start']))
+    updated={'k':k,'from':str(start),'prepaid_days':max(0,(boundary-effective).days)}
+    if effective>start:
+        updated['effective_from']=str(effective)
+    return updated
+
 def set_rental_resume(pause,b,on):
     start=D(pause['from'])
     duration=b.get('days')
@@ -475,8 +504,8 @@ def set_rental_resume(pause,b,on):
         resume=start+dt.timedelta(days=integer(duration,1,36500))
     else:
         resume=day(b['resume']) if b.get('resume') else None
-    if resume and (resume<max(on,start) or (resume==start and start!=on)):
-        raise Bad('Возобновление должно быть после начала паузы. Текущую паузу можно завершить сегодня.')
+    if resume and (resume<start or (resume==start and start!=on)):
+        raise Bad('Дата возобновления должна быть позже первого дня паузы.')
     pause['resume']=str(resume) if resume else None
 
 def renewed_after_first_term(r,on):
@@ -861,7 +890,7 @@ def return_settlement(r,returned):
         days=(end-start).days+1
         occupied_through=returned
         for window in reversed(r.get('rental_pauses') or []):
-            left=D(window['from'])
+            left=D(window.get('effective_from') or window['from'])
             remaining=window.get('prepaid_days',0)
             if remaining and left<=end<left+dt.timedelta(days=remaining) and occupied_through>=left:
                 right=D(window['resume']) if window.get('resume') else None
@@ -1229,6 +1258,13 @@ def snapshot(ro,P):
         if k=='exp' and not(fin or 'exp' in P):continue
         if k=='rent':
             d['st']=rstate(d,t)
+            if d.get('status')=='active' and not d.get('waiting') and (ro=='owner' or 'rent_pause' in P):
+                next_period=paidn(d)+1
+                pause=pending_rental_pause(d,t)
+                if pause or (next_period>1 and not d['st']['dl'] and not next_rental_pause(d,next_period)):
+                    first,last=rental_pause_start_range(d,next_period,pause,t)
+                    if first<=last:
+                        d['pause_dates']={'min':str(first),'max':str(last),'issued':d.get('issued') or d['start']}
             if fin:d['renewed']=renewed_after_first_term(d,t)
             if ro=='owner' or 'rent_return' in P:d['refund_remaining']=refund_balance(d)
             if not payment_history:
@@ -1515,15 +1551,11 @@ def act(a,b,ro,P,by):
         pause=pending_rental_pause(r,t)
         if a=='rent_pause':
             if pause:return {}
-            paid_boundary=pstart(r,k)
-            if k==1 or paid_boundary<t or dstate(r,t)['dl'] or next_rental_pause(r,k):
+            if k==1 or dstate(r,t)['dl'] or next_rental_pause(r,k):
                 raise Bad('Для паузы нужен оплаченный период без остатка долга.')
-            start=day(b.get('from') or paid_boundary)
-            if not t<=start<=paid_boundary:
-                raise Bad('Начало паузы можно выбрать с сегодняшнего дня до первого дня после оплаченного срока.')
-            pause={'k':k,'from':str(start),'resume':None,'prepaid_days':(paid_boundary-start).days}
-            pauses.append(pause)
+            pause=set_rental_pause_start(r,k,None,b.get('from'),t)
             set_rental_resume(pause,b,t)
+            pauses.append(pause)
             void_bills(i,by)
             for qid,q in kind('qr'):
                 if q.get('rent')==i and q.get('status')=='open':
@@ -1534,7 +1566,9 @@ def act(a,b,ro,P,by):
             if D(pause['from'])<=t:raise Bad('Пауза уже началась. Укажите дату возобновления.')
             pauses.remove(pause)
         else:
-            set_rental_resume(pause,b,t)
+            updated=set_rental_pause_start(r,k,pause,b.get('from'),t)
+            set_rental_resume(updated,b,t)
+            pauses[pauses.index(pause)]=updated
         put(i,'rent',r,a,by,old);return {}
     if a in ('return_quote','refund_paid'):
         i,r=get('rent',b.get('id'));need_v(b,r)
@@ -2134,6 +2168,9 @@ def validate_backup(items):
             for pause in d.get('rental_pauses') or []:
                 k=integer(pause['k'],2,100001)
                 date(pause['from'])
+                if 'effective_from' in pause:
+                    date(pause['effective_from'])
+                    if pause['effective_from']<pause['from']:raise Bad('Неверные даты паузы в аренде')
                 integer(pause.get('prepaid_days',0),0,10000000)
                 if pause.get('resume'):date(pause['resume'])
                 if k<=previous or k>paidn(d)+1 or (pause.get('resume') and pause['resume']<pause['from']) or (not pause.get('resume') and k!=paidn(d)+1):
