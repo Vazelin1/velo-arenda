@@ -20,7 +20,7 @@ FAIL={};TRY={};UN={};BOT=[os.environ.get('BOT_USERNAME','').lstrip('@') or None]
 HD={'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Strict-Transport-Security':'max-age=31536000',
 'Content-Security-Policy':"default-src 'self'; script-src 'self' 'unsafe-inline' https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'self' https://*.telegram.org"}
 KINDS=('cfg','admin','client','bike','rent','exp','qr','unk','req','bill')
-PERMS=('rent_issue','rent_return','rent_rates','rent_note','rent_contract','rent_date','rent_pause','seize',
+PERMS=('rent_issue','rent_return','rent_rates','rent_note','rent_contract','rent_date','rent_pause','rent_swap','seize',
        'pay_accept','partial','bill','pay_qr','pay_review','pay_delete','defer_manual','defer_requests','pen_toggle','pen_waive',
        'client_edit','client_archive','client_block','client_access','bike_edit','bike_status','exp','reports')
 LEGACY_PERMS={
@@ -467,6 +467,18 @@ def next_rental_pause(r,k):
 def pending_rental_pause(r,on):
     pause=next_rental_pause(r,paidn(r)+1)
     if pause and (not pause.get('resume') or on<D(pause['resume'])):return pause
+def set_rental_resume(pause,b,on):
+    start=D(pause['from'])
+    duration=b.get('days')
+    if duration not in (None,''):
+        if b.get('resume'):raise Bad('Выберите длительность или дату возобновления.')
+        resume=start+dt.timedelta(days=integer(duration,1,36500))
+    else:
+        resume=day(b['resume']) if b.get('resume') else None
+    if resume and (resume<max(on,start) or (resume==start and start!=on)):
+        raise Bad('Возобновление должно быть после начала паузы. Текущую паузу можно завершить сегодня.')
+    pause['resume']=str(resume) if resume else None
+
 def renewed_after_first_term(r,on):
     """True/False для аренд с истёкшим первым сроком и доступной историей оплаты."""
     if r.get('imported') or r.get('base') or not r.get('start'):return None
@@ -500,7 +512,7 @@ def due_of(r,k,s):
     """День оплаты периода k, который начинается s: последний оплаченный день перед ним.
     Первый период оплачивается в день выдачи (не раньше)."""
     pause=next_rental_pause(r,k)
-    if pause and pause.get('resume'):return s
+    if pause and pause.get('resume') and not pause.get('prepaid_days'):return s
     d=s-dt.timedelta(days=1)
     return max(d,D(r.get('issued') or r['start'])) if k==1 else d
 def charge_rate_on(on):
@@ -569,14 +581,14 @@ def rstate(r,on=None):
     discount=min(pending_discount(r).get('amt',0),du[0]['price']) if du else 0
     debts=dstate(r,on)
     boundary=next_rental_pause(r,n['k'])
-    paid_end=D(boundary['from'] if boundary else n['start'])-dt.timedelta(days=1)
+    paid_end=D(pause['from'] if pause else n['start'])-dt.timedelta(days=1)
     return {'next':n['pay'],'start':n['start'],'nprice':n['price'],'ntype':n['type'],
             'firstterm':n['type'] if n['k']==1 and r.get('initial') else None,'basetype':basetype,'baseprice':baseprice,
             'term_blocked':term_blocked,'late':0 if term_blocked or pause else max(0,(on-nd).days),'left':(nd-on).days,
             'pen':cash(sum(x['pen'] for x in du)),'debt':accrued,'rent_due':cash(accrued-discount),
             'due_total':cash(accrued-discount+debts['dl_due']),'due_n':len(du),'defer':df,'paid':paidn(r),
             'anniversary':str(rental_anniversary(r)),'until':str(paid_end),'pdays':max(0,(paid_end-on).days+1),'pfrom':str(nd+dt.timedelta(days=GRACE_DAYS+1)),'nopen':bool(r.get('nopen')),
-            'pause':{**pause,'active':D(pause['from'])<=on} if pause else None,'resume_due':bool(boundary and boundary.get('resume')),
+            'pause':{**pause,'active':D(pause['from'])<=on} if pause else None,'resume_due':bool(boundary and boundary.get('resume') and not boundary.get('prepaid_days')),
             **debts}
 # Долг активной аренды (частичная оплата): r['dl'] — список {id,amt,due,pen,pdate}. pen — уже начисленная и зафиксированная неустойка,
 # pdate — день последней фиксации (дальше неустойка считается с pdate+1).
@@ -847,7 +859,14 @@ def return_settlement(r,returned):
         if previous_end is not None and start<=previous_end:manual=True
         previous_end=max(end,previous_end or end)
         days=(end-start).days+1
-        used=max(0,(min(end,returned)-start).days+1)
+        occupied_through=returned
+        for window in reversed(r.get('rental_pauses') or []):
+            left=D(window['from'])
+            remaining=window.get('prepaid_days',0)
+            if remaining and left<=end<left+dt.timedelta(days=remaining) and occupied_through>=left:
+                right=D(window['resume']) if window.get('resume') else None
+                occupied_through=(occupied_through-(right-left) if right and occupied_through>=right else left-dt.timedelta(days=1))
+        used=max(0,(min(end,occupied_through)-start).days+1)
         unused=cash(Decimal(str(entry['price']))*(days-used)/days)
         charge=cash(entry['price']-unused)
         rent_due+=max(0,cash(charge-entry['paid']))
@@ -1280,7 +1299,8 @@ def mine(cid):
         bills=[{'id':j,'amt':x['amt'],'kind':x['kind'],'ts':x['ts'],
                 'partial_due':str(partial_debt_due(D(st['next']),t)) if x['kind']=='period' and x['amt']<q1['amt'] else None}
                for j,x in kind('bill') if x.get('rent')==i and x.get('status')=='open' and not d.get('waiting') and not st['pause'] and bill_current(d,x,t)]
-        r={'id':i,'issued':d.get('issued'),'type':d['type'],'st':st,'q1':q1['amt'],'bills':bills,
+        bike=doc(d['bike']) or {}
+        r={'id':i,'issued':d.get('issued'),'type':d['type'],'st':st,'bike':{key:bike.get(key) for key in ('num','name')},'q1':q1['amt'],'bills':bills,
            'waiting':d.get('waiting'),'terms':list(d.get('rates') or {}),'return_request':d.get('return_request'),
            'pays':[{k:p.get(k) for k in('ts','n','amt','pen','method','kind','term','discount','bank_mode')} for p in d.get('pays') or []][-30:],'qr':None if d.get('waiting') else qr}
     closed=[d for _,d in kind('rent') if d.get('client')==cid and d.get('status')!='active']
@@ -1296,7 +1316,7 @@ def mine(cid):
     return {'role':'client','today':str(t),'name':c.get('name',''),'receipt_email':c.get('receipt_email',''),'discount':({'amt':c['discount']['amt']} if c.get('discount') else None),'rent':r,'payment':payment,'debt':debt,'refund_due':refund_due,'cdef':cf['cdef'],'pen':charge_rate_on(t),'grace':cf['grace'],'qr':bool(tq()),'fio':c.get('name',''),'operator':operator,**contact_data(cf)}
 # ---------- действия ----------
 NEED={'issue':'rent_issue','return':'rent_return','return_quote':'rent_return','refund_paid':'rent_return','waitreturn':'rent_return','rates':'rent_rates','rentnote':'rent_note',
-      'rent_pause':'rent_pause','rent_resume':'rent_pause','rent_cancel_pause':'rent_pause',
+      'rent_swap':'rent_swap','rent_pause':'rent_pause','rent_resume':'rent_pause','rent_cancel_pause':'rent_pause',
       'price':'rent_rates','contract':'rent_contract','fix':'rent_date','seize':'seize','returnack':'rent_return',
       'pay':'pay_accept','paydebt':'pay_accept','paydl':'pay_accept','billpaid':'pay_accept','paypart':'partial',
       'bill':'bill','billvoid':'bill','qr':'pay_qr','qrcancel':'pay_qr','unk':'pay_review','paydel':'pay_delete',
@@ -1474,6 +1494,18 @@ def act(a,b,ro,P,by):
         if r.get('status')!='active' or r.get('waiting'):raise Bad('Нечего оплачивать')
         if pending_rental_pause(r,t):raise Bad('Оплата доступна после возобновления аренды.')
         return payment_quote(r,n,b.get('term'),bool(b.get('debt')),t)
+    if a=='rent_swap':
+        i,r=get('rent',b.get('id'));need_v(b,r)
+        if r['status']!='active':raise Bad('Аренда уже закрыта.')
+        bi,bike=get('bike',b.get('bike'))
+        if bi==r['bike']:return {}
+        if bike.get('status')!='free' or active_of('bike',bi):raise Bad('Велосипед уже недоступен. Выберите другой.')
+        previous={**r}
+        r['bike_swaps']=[*(r.get('bike_swaps') or []),{'bike':r['bike'],'date':str(t)}]
+        r['pays']=[{**payment,'bike':payment.get('bike') or r['bike']} for payment in r.get('pays') or []]
+        r['bike']=bi
+        put(i,'rent',r,a,by,previous)
+        return {}
     if a in ('rent_pause','rent_resume','rent_cancel_pause'):
         i,r=get('rent',b.get('id'));need_v(b,r)
         if r['status']!='active' or r.get('waiting'):raise Bad('Аренда не активна.')
@@ -1483,10 +1515,15 @@ def act(a,b,ro,P,by):
         pause=pending_rental_pause(r,t)
         if a=='rent_pause':
             if pause:return {}
-            start=pstart(r,k)
-            if k==1 or start<t or dstate(r,t)['dl'] or next_rental_pause(r,k):
-                raise Bad('Пауза начинается после оплаченного срока. Сначала проверьте ближайшую оплату и остаток долга.')
-            pauses.append({'k':k,'from':str(start),'resume':None})
+            paid_boundary=pstart(r,k)
+            if k==1 or paid_boundary<t or dstate(r,t)['dl'] or next_rental_pause(r,k):
+                raise Bad('Для паузы нужен оплаченный период без остатка долга.')
+            start=day(b.get('from') or paid_boundary)
+            if not t<=start<=paid_boundary:
+                raise Bad('Начало паузы можно выбрать с сегодняшнего дня до первого дня после оплаченного срока.')
+            pause={'k':k,'from':str(start),'resume':None,'prepaid_days':(paid_boundary-start).days}
+            pauses.append(pause)
+            set_rental_resume(pause,b,t)
             void_bills(i,by)
             for qid,q in kind('qr'):
                 if q.get('rent')==i and q.get('status')=='open':
@@ -1497,10 +1534,7 @@ def act(a,b,ro,P,by):
             if D(pause['from'])<=t:raise Bad('Пауза уже началась. Укажите дату возобновления.')
             pauses.remove(pause)
         else:
-            resume=day(b['resume']) if b.get('resume') else None
-            if resume and resume<max(t,D(pause['from'])):
-                raise Bad('Дата возобновления должна быть не раньше начала паузы и сегодняшнего дня.')
-            pause['resume']=str(resume) if resume else None
+            set_rental_resume(pause,b,t)
         put(i,'rent',r,a,by,old);return {}
     if a in ('return_quote','refund_paid'):
         i,r=get('rent',b.get('id'));need_v(b,r)
@@ -2092,10 +2126,15 @@ def validate_backup(items):
             for it in d.get('pen_pauses') or []:
                 date(it['from'])
                 if it.get('until'):date(it['until'])
+            for swap in d.get('bike_swaps') or []:
+                ref(swap['bike'],'bike');date(swap['date'])
+            for payment in d.get('pays') or []:
+                if payment.get('bike'):ref(payment['bike'],'bike')
             previous=1
             for pause in d.get('rental_pauses') or []:
                 k=integer(pause['k'],2,100001)
                 date(pause['from'])
+                integer(pause.get('prepaid_days',0),0,10000000)
                 if pause.get('resume'):date(pause['resume'])
                 if k<=previous or k>paidn(d)+1 or (pause.get('resume') and pause['resume']<pause['from']) or (not pause.get('resume') and k!=paidn(d)+1):
                     raise Bad('Неверные даты паузы в аренде')
