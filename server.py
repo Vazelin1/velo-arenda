@@ -1338,7 +1338,7 @@ def mine(cid):
         bike=doc(d['bike']) or {}
         r={'id':i,'issued':d.get('issued'),'type':d['type'],'st':st,'bike':{key:bike.get(key) for key in ('num','name')},'q1':q1['amt'],'bills':bills,
            'waiting':d.get('waiting'),'terms':list(d.get('rates') or {}),'return_request':d.get('return_request'),
-           'pays':[{k:p.get(k) for k in('ts','n','amt','pen','method','kind','term','discount','bank_mode')} for p in d.get('pays') or []][-30:],'qr':None if d.get('waiting') else qr}
+           'pays':[{k:p.get(k) for k in('ts','n','amt','pen','method','kind','term','discount','bank_mode','due')} for p in d.get('pays') or []][-30:],'qr':None if d.get('waiting') else qr}
     closed=[d for _,d in kind('rent') if d.get('client')==cid and d.get('status')!='active']
     payment_rents={a[0]:a[1]} if a else {i:d for i,d in kind('rent') if d.get('client')==cid}
     latest=max(((i,q) for i,q in reversed(kind('qr')) if q.get('receipt_key') and q['rent'] in payment_rents),

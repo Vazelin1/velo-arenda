@@ -47,6 +47,7 @@ h3{margin:22px 4px 4px;font-size:17px;font-weight:700}
 .row+.row::before{content:"";position:absolute;top:0;left:74px;right:16px;height:1px;background:var(--ln)}
 .row.nl+.row::before,.row.nl::before{left:16px}
 .row .tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}.row .tx b{font-size:17px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.row .tx span{font-size:14px;color:var(--mu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .tx .pay-dates{white-space:normal}
 .row .rt{display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex:none}.row .rt b{font-size:16px;font-weight:700}
 .row .gl{width:44px;height:44px;border-radius:14px;background:var(--tb,var(--tint));color:var(--tt,var(--pine));display:grid;place-items:center;flex:none}
 .row.dn .tx b{color:var(--er)}.row.wr .tx span{white-space:normal}.row.wr{align-items:flex-start}
@@ -364,6 +365,10 @@ const pausePeriod=pause=>{
     return pause.active?end:'с '+fmt(pause.from)+' '+end;
 };
 const pauseTitle=pause=>(pause.active?'Аренда на паузе ':'Пауза ')+pausePeriod(pause);
+function paymentDates(payment){
+    const due=analysisDate(payment.due);
+    return `Оплата ${fmt(payment.ts.slice(0,10))}${due?' · Срок '+fmt(due):''}`;
+}
 const LATE=s=>Math.max(s.late||0,s.dlate||0),TOT=s=>(s.rent_due??s.debt??0)+(s.dl||0),PEN=s=>(s.pen||0)+(s.dpen||0);
 function rentRow(r,plain){const s=r.st,c=G('client',r.client)||{};let rt,sub,tone='t-bl';const L=LATE(s),pe=PEN(s);
 if(r.waiting){sub=`${bnum(r.bike)} · с ${dd(r.waiting)}`;rt=chip('Ждёт возврата','t-bl')}
@@ -472,7 +477,7 @@ ${on?kv('Неустойка',s.nopen?'отключена':`${S.cfg.pen_active??S
 if(r.note||can('rent_note'))h+=`<div class=card><div class=rent-note-heading><span class="sm mu">Внутренняя заметка</span>${can('rent_note')?`<button class="btn sm sec" onclick="rentNoteS('${id}')" aria-label="${r.note?'Изменить':'Добавить'} заметку по аренде">${r.note?'Изменить':'Добавить'}</button>`:''}</div>${r.note?`<div class=sm style="margin-top:8px">${tx2(r.note)}</div>`:''}</div>`;
 const P=r.pays?.map((p,i)=>({...p,i})).reverse();
 if(P)h+=`<details class="fold rent-pays"><summary class=card><span>${ic('right','s')}Платежи</span><b class=mu>${P.length}</b></summary>`+
-(P.length?`<div class=grp>${P.map(p=>`<div class="row nl" style="cursor:default;min-height:58px"><span class=tx><b>${money2(p.amt)}</b><span>${fmt(p.ts.slice(0,10))} · ${p.bank_mode=='card'?'карта':p.bank_mode=='digitalRuble'?'цифровой рубль':MT[p.method]||p.method}${p.kind=='part'?' · частично за период':p.term?' · '+termLabel(p.term):p.n?` · ${p.n} ${plural(p.n,'период','периода','периодов')}`:p.kind=='debt'?' · в счёт долга':''}${p.discount?` · скидка ${money2(p.discount)}`:''}${p.pen?` · неустойка ${money2(p.pen)}`:''}${p.by?' · '+esc(WHO(p.by)):''}</span></span>${can('pay_delete')&&(isOwner()||['cash','transfer'].includes(p.method))&&!p.qr&&!p.old&&p.i==(r.pays||[]).length-1&&on&&!waiting?`<button class="btn sm sec" onclick="payDel('${id}',${p.i})">${ic('trash','s')}</button>`:''}</div>`).join('')}</div>`:`<div class=grp>${empty('Платежей ещё нет','receipt')}</div>`)+'</details>';
+(P.length?`<div class=grp>${P.map(p=>`<div class="row nl" style="cursor:default;min-height:58px"><span class=tx><b>${money2(p.amt)}</b><span class=pay-dates>${paymentDates(p)}</span><span>${p.bank_mode=='card'?'карта':p.bank_mode=='digitalRuble'?'цифровой рубль':MT[p.method]||p.method}${p.kind=='part'?' · частично за период':p.term?' · '+termLabel(p.term):p.n?` · ${p.n} ${plural(p.n,'период','периода','периодов')}`:p.kind=='debt'?' · в счёт долга':''}${p.discount?` · скидка ${money2(p.discount)}`:''}${p.pen?` · неустойка ${money2(p.pen)}`:''}${p.by?' · '+esc(WHO(p.by)):''}</span></span>${can('pay_delete')&&(isOwner()||['cash','transfer'].includes(p.method))&&!p.qr&&!p.old&&p.i==(r.pays||[]).length-1&&on&&!waiting?`<button class="btn sm sec" onclick="payDel('${id}',${p.i})">${ic('trash','s')}</button>`:''}</div>`).join('')}</div>`:`<div class=grp>${empty('Платежей ещё нет','receipt')}</div>`)+'</details>';
 if((r.defer||[]).length)h+=`<h2 class=sec>Отсрочки</h2><div class=grp>${r.defer.slice().reverse().map(x=>`<div class="row nl" style="cursor:default;min-height:54px"><span class=tx><b>до ${fmt(x.until)}</b><span>с ${fmt(x.from)} · ${esc(WHO(x.by||''))}${x.req?' · по заявке клиента':''}</span></span></div>`).join('')}</div>`;
 return h+(r.pays?paymentDisciplinePanel([r]):'')}
 const V_=id=>(G('rent',id)||{})._v;
@@ -1820,7 +1825,7 @@ const [t,x]=HELP[k]();await sheet(`<h3>${esc(t)}</h3><p>${esc(x)}</p><button cla
 let CPO=false;
 function clientPayments(R){
 return `<div class=cp><button class=tl onclick="CPO=!CPO;cui()"><span class=gl>${ic('clock')}</span><span style="flex:1">Платежи${R.pays.length?` · ${R.pays.length}`:''}</span><span style="flex:none!important;transform:rotate(${CPO?90:0}deg);transition:transform .2s;display:flex;color:var(--mu)">${ic('right','s')}</span></button></div>
-${!CPO?'':R.pays.length?`<div class=grp style="margin-top:10px">${R.pays.slice().reverse().map(p=>`<div class="row nl" style="cursor:default;min-height:56px"><span class=tx><b>${money2(p.amt)}</b><span>${fmt(p.ts.slice(0,10))} · ${p.bank_mode=='card'?'карта':p.bank_mode=='digitalRuble'?'цифровой рубль':MT[p.method]||p.method}${p.kind=='part'?' · частично':p.kind=='debt'?' · в счёт долга':p.term?' · '+termLabel(p.term):''}${p.discount?` · скидка ${money2(p.discount)}`:''}${p.pen?' · неустойка '+money2(p.pen):''}</span></span></div>`).join('')}</div>`:`<div class=grp>${empty('Платежей пока нет')}</div>`}`
+${!CPO?'':R.pays.length?`<div class=grp style="margin-top:10px">${R.pays.slice().reverse().map(p=>`<div class="row nl" style="cursor:default;min-height:56px"><span class=tx><b>${money2(p.amt)}</b><span class=pay-dates>${paymentDates(p)}</span><span>${p.bank_mode=='card'?'карта':p.bank_mode=='digitalRuble'?'цифровой рубль':MT[p.method]||p.method}${p.kind=='part'?' · частично':p.kind=='debt'?' · в счёт долга':p.term?' · '+termLabel(p.term):''}${p.discount?` · скидка ${money2(p.discount)}`:''}${p.pen?' · неустойка '+money2(p.pen):''}</span></span></div>`).join('')}</div>`:`<div class=grp>${empty('Платежей пока нет')}</div>`}`
 }
 function clientFooter(){
 const info=ME.operator;
