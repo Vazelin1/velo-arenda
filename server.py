@@ -1260,11 +1260,13 @@ def snapshot(ro,P):
             d['st']=rstate(d,t)
             if d.get('status')=='active' and not d.get('waiting') and (ro=='owner' or 'rent_pause' in P):
                 next_period=paidn(d)+1
-                pause=pending_rental_pause(d,t)
-                if pause or (next_period>1 and not d['st']['dl'] and not next_rental_pause(d,next_period)):
+                pause=next_rental_pause(d,next_period)
+                if d['st']['pause'] or (next_period>1 and not d['st']['dl']):
                     first,last=rental_pause_start_range(d,next_period,pause,t)
                     if first<=last:
                         d['pause_dates']={'min':str(first),'max':str(last),'issued':d.get('issued') or d['start']}
+                        if pause and not d['st']['pause']:
+                            d['pause_dates']['ended']=pause
             if fin:d['renewed']=renewed_after_first_term(d,t)
             if ro=='owner' or 'rent_return' in P:d['refund_remaining']=refund_balance(d)
             if not payment_history:
@@ -1551,26 +1553,32 @@ def act(a,b,ro,P,by):
         k=paidn(r)+1
         pauses=r.setdefault('rental_pauses',[])
         pause=pending_rental_pause(r,t)
+        existing=next_rental_pause(r,k)
         if a=='rent_pause':
             if pause:return {}
-            if k==1 or dstate(r,t)['dl'] or next_rental_pause(r,k):
+            if existing:raise Bad('Откройте «Продлить паузу» в карточке аренды.')
+            if k==1 or dstate(r,t)['dl']:
                 raise Bad('Для паузы нужен оплаченный период без остатка долга.')
-            pause=set_rental_pause_start(r,k,None,b.get('from'),t)
-            set_rental_resume(pause,b,t)
-            pauses.append(pause)
+            updated=set_rental_pause_start(r,k,None,b.get('from'),t)
+            set_rental_resume(updated,b,t)
+            pauses.append(updated)
+        elif a=='rent_cancel_pause':
+            if not pause:raise Bad('Пауза уже закончилась.')
+            if D(pause['from'])<=t:raise Bad('Пауза уже началась. Укажите дату возобновления.')
+            pauses.remove(pause)
+        else:
+            if not existing or (not pause and dstate(r,t)['dl']):
+                raise Bad('Продление паузы недоступно.')
+            updated=set_rental_pause_start(r,k,existing,b.get('from') if pause else None,t)
+            set_rental_resume(updated,b,t)
+            if not pause and updated.get('resume') and D(updated['resume'])<=t:
+                raise Bad('Последний день паузы должен быть сегодня или позже.')
+            pauses[pauses.index(existing)]=updated
+        if not pause and a!='rent_cancel_pause':
             void_bills(i,by)
             for qid,q in kind('qr'):
                 if q.get('rent')==i and q.get('status')=='open':
                     put(qid,'qr',{**q,'status':'void'},'qr-void',by,q)
-        elif not pause:
-            raise Bad('Пауза уже закончилась.')
-        elif a=='rent_cancel_pause':
-            if D(pause['from'])<=t:raise Bad('Пауза уже началась. Укажите дату возобновления.')
-            pauses.remove(pause)
-        else:
-            updated=set_rental_pause_start(r,k,pause,b.get('from'),t)
-            set_rental_resume(updated,b,t)
-            pauses[pauses.index(pause)]=updated
         put(i,'rent',r,a,by,old);return {}
     if a in ('return_quote','refund_paid'):
         i,r=get('rent',b.get('id'));need_v(b,r)

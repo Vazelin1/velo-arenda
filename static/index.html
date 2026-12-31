@@ -429,7 +429,7 @@ if(on&&!waiting&&!s.pause){
     if(s.nopen&&can('pen_toggle'))conditions.push(['shield','Возобновить начисление неустойки',()=>nopenS(id)]);
     if(can('pen_waive')&&PEN(s)>0)conditions.push(['x','Списать неустойку · '+money2(PEN(s)),()=>waiveS(id)]);
     if(can('rent_date'))conditions.push(['cal','Исправить дату оплаты',()=>fixS(id)]);
-    if(can('rent_pause')&&r.pause_dates)conditions.push(['clock','Поставить аренду на паузу',()=>pauseS(id)]);
+    if(can('rent_pause')&&r.pause_dates)conditions.push(['clock',r.pause_dates.ended?'Продлить паузу':'Поставить аренду на паузу',()=>pauseS(id)]);
 }
 if(on&&!waiting&&can('rent_return'))returns.push(['clock','Ждёт возврата',()=>waitS(id)],['flag','Завершить аренду',()=>returnS(id)]);
 if(on&&can('rent_swap'))conditions.push(['bike','Заменить велосипед',()=>swapBikeS(id)]);
@@ -508,27 +508,27 @@ async function swapBikeS(id){
     if(bike)await doAct('rent_swap',{id,bike,v:r._v},'Велосипед заменён').catch(()=>{});
 }
 async function pauseS(id){
-    const r=G('rent',id), pause=r.st.pause;
-    const range=r.pause_dates;
+    const r=G('rent',id), range=r.pause_dates;
     if(!range)return;
+    const ended=range.ended, pause=r.st.pause||ended;
     const start=pause?.from||[range.min,TODAY(),range.max].sort()[1];
     const yesterday=addD(TODAY(),-1);
-    const choice=await sheet(`<h3>${pause?'Изменить паузу':'Пауза в аренде'}</h3>
-        <p>Оставшиеся оплаченные дни продолжатся после паузы.</p>
-        <label class=fld><span>Первый день паузы</span><input data-start type=date min="${range.min}" max="${range.max}" value="${start}" required></label>
-        <div class=sm>Можно выбрать с ${fmt(range.min)} по ${fmt(range.max)}.</div>
-        ${yesterday>=range.min&&yesterday<=range.max?`<button type=button class="btn sec sm" data-yesterday>Вчера, ${fmt(yesterday)}</button>`:''}
+    const choice=await sheet(`<h3>${ended?'Продлить паузу':pause?'Изменить паузу':'Пауза в аренде'}</h3>
+        <p>${ended?'Пауза продолжится с '+fmt(ended.from)+'. Дни после прежнего окончания войдут в паузу.':'Оставшиеся оплаченные дни продолжатся после паузы.'}</p>
+        <label class=fld><span>Первый день паузы</span><input data-start type=date min="${range.min}" max="${range.max}" value="${start}" ${ended?'readonly':'required'}></label>
+        ${ended?'':`<div class=sm>Можно выбрать с ${fmt(range.min)} по ${fmt(range.max)}.</div>`}
+        ${!ended&&yesterday>=range.min&&yesterday<=range.max?`<button type=button class="btn sec sm" data-yesterday>Вчера, ${fmt(yesterday)}</button>`:''}
         <label class=fld><span>Срок паузы</span><select data-mode>
             <option value="days">Количество дней</option>
-            <option value="date" ${pause?.resume?'selected':''}>До даты возобновления</option>
+            <option value="date" ${pause?.resume?'selected':''}>До выбранной даты включительно</option>
             <option value="open" ${pause&&!pause.resume?'selected':''}>Без даты</option>
         </select></label>
         <label class=fld data-days-row><span>Дней на паузе</span><input data-days type=number min=1 max=36500 step=1 value=1 required></label>
-        <label class=fld data-date-row><span>Дата возобновления</span><input data-date type=date value="${pause?.resume||''}" required></label>
+        <label class=fld data-date-row><span>Последний день паузы включительно</span><input data-date type=date value="${ended?TODAY():pause?.resume?addD(pause.resume,-1):''}" required></label>
         <p data-preview></p>
         <button class="btn blk" data-save>Сохранить паузу</button>
         ${pause?.active?`<button class="btn sec blk" data-end>Возобновить сегодня</button>`:''}
-        ${pause&&!pause.active?`<button class="btn sec blk" data-cancel-pause>Отменить запланированную паузу</button>`:''}
+        ${r.st.pause&&!pause.active?`<button class="btn sec blk" data-cancel-pause>Отменить запланированную паузу</button>`:''}
         <button class="btn sec blk" data-close>Закрыть</button>`,(o,done)=>{
         const from=o.querySelector('[data-start]'), mode=o.querySelector('[data-mode]');
         const days=o.querySelector('[data-days]'), date=o.querySelector('[data-date]');
@@ -539,8 +539,8 @@ async function pauseS(id){
             date.disabled=mode.value!=='date';
             o.querySelector('[data-days-row]').style.display=days.disabled?'none':'';
             o.querySelector('[data-date-row]').style.display=date.disabled?'none':'';
-            date.min=from.value?addD(from.value,1):'';
-            const resume=!days.disabled&&from.value&&days.checkValidity()?addD(from.value,+days.value):!date.disabled&&date.checkValidity()?date.value:'';
+            date.min=ended?TODAY():from.value;
+            const resume=!days.disabled&&from.value&&days.checkValidity()?addD(from.value,+days.value):!date.disabled&&date.checkValidity()?addD(date.value,1):'';
             const beforeIssue=from.value&&from.value<range.issued;
             const issuedNote=beforeIssue?' Дни до выдачи велосипеда не сдвигают график оплаты.':'';
             preview.textContent=(resume?'Аренда возобновится '+fmt(resume)+'.':'')+issuedNote;
@@ -551,7 +551,7 @@ async function pauseS(id){
         update();
         o.querySelector('[data-save]').onclick=()=>{
             if(!from.reportValidity()||!days.reportValidity()||!date.reportValidity())return;
-            done({action,from:from.value,days:days.disabled?null:+days.value,resume:date.disabled?null:date.value});
+            done({action,from:from.value,days:days.disabled?null:+days.value,resume:date.disabled?null:addD(date.value,1)});
         };
         const end=o.querySelector('[data-end]'),cancel=o.querySelector('[data-cancel-pause]');
         if(end)end.onclick=()=>done({action,resume:TODAY()});
