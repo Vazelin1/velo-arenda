@@ -366,8 +366,17 @@ const pausePeriod=pause=>{
 };
 const pauseTitle=pause=>(pause.active?'Аренда на паузе ':'Пауза ')+pausePeriod(pause);
 function paymentDates(payment){
-    const due=analysisDate(payment.due);
-    return `Оплата ${fmt(payment.ts.slice(0,10))}${due?' · Срок '+fmt(due):''}`;
+    const periods=(payment.periods||[]).map(p=>({from:analysisDate(p.from),to:analysisDate(p.to)}))
+        .filter(p=>p.from&&p.to&&p.from<=p.to).sort((a,b)=>a.from.localeCompare(b.from));
+    const ranges=[];
+    for(const period of periods){
+        const last=ranges.at(-1);
+        if(last&&diff(period.from,last.to)<=1){
+            if(period.to>last.to)last.to=period.to;
+        }else ranges.push(period);
+    }
+    const label=ranges.map(p=>`с ${fmt(p.from)} по ${fmt(p.to)}`).join(', ');
+    return `Оплата ${fmt(payment.ts.slice(0,10))}${label?' · Период '+label:''}`;
 }
 const LATE=s=>Math.max(s.late||0,s.dlate||0),TOT=s=>(s.rent_due??s.debt??0)+(s.dl||0),PEN=s=>(s.pen||0)+(s.dpen||0);
 function rentRow(r,plain){const s=r.st,c=G('client',r.client)||{};let rt,sub,tone='t-bl';const L=LATE(s),pe=PEN(s);
