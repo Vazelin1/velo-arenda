@@ -359,15 +359,20 @@ const bk=()=>`<button class=back onclick="back()">${ic('left','s')}Назад</b
 const empty=(t,i='box')=>`<div class=empty>${ic(i)}<div>${esc(t)}</div></div>`;
 const kv=(k,v)=>`<div class=kv><span>${esc(k)}</span><b>${v}</b></div>`;
 /* ---------- строка аренды */
+const pausePeriod=pause=>{
+    const end=pause.resume?'до '+fmt(addD(pause.resume,-1))+' включительно':'без даты окончания';
+    return pause.active?end:'с '+fmt(pause.from)+' '+end;
+};
+const pauseTitle=pause=>(pause.active?'Аренда на паузе ':'Пауза ')+pausePeriod(pause);
 const LATE=s=>Math.max(s.late||0,s.dlate||0),TOT=s=>(s.rent_due??s.debt??0)+(s.dl||0),PEN=s=>(s.pen||0)+(s.dpen||0);
 function rentRow(r,plain){const s=r.st,c=G('client',r.client)||{};let rt,sub,tone='t-bl';const L=LATE(s),pe=PEN(s);
 if(r.waiting){sub=`${bnum(r.bike)} · с ${dd(r.waiting)}`;rt=chip('Ждёт возврата','t-bl')}
-else if(s.pause){sub=`${bnum(r.bike)} · ${s.pause.resume?'возобновление '+dd(s.pause.resume):'с '+dd(s.pause.from)}`;rt=chip(s.pause.active?'На паузе':'Пауза запланирована','t-bl')}
+else if(s.pause){sub=`${bnum(r.bike)} · ${pausePeriod(s.pause)}`;rt=chip(s.pause.active?'На паузе':'Запланирована','t-bl')}
 else if(L>0){tone=pe?'t-er':'t-wa';rt=`<b style="color:var(--${pe?'ert':'wat'})">${m(TOT(s))}</b>${chip(L+' '+dayWord(L),pe?'t-er':'t-wa')}`;
 sub=`${bnum(r.bike)}${s.late==0?' · долг':''} · ${pe?'неустойка '+m(pe):s.nopen?'начисление на паузе':s.defer?'отсрочка до '+dd(s.defer):'неустойка с '+dd(s.late>0?s.pfrom:s.dpfrom)}`}
 else if(s.dl>0&&!plain){tone='t-wa';rt=`<b>${m(s.dl)}</b>${chip('до '+dd(s.ddue),'t-wa')}`;sub=`${bnum(r.bike)} · долг · след. оплата ${dd(s.next)}`}
 else{rt=`<b>${m(s.nprice)}</b>${chip(rel(s.left),s.left==0?'t-wa':s.left==1?'t-bl':'t-n')}`;sub=`${bnum(r.bike)} · ${TY[s.ntype]} · оплата ${dd(s.next)}`;if(s.left==0)tone='t-wa';if(s.defer)sub+=' · отсрочка';if(s.dl>0)sub+=' · есть долг'}
-return `<button class=row onclick="go('rent','${r.id}')"><span class="av ${tone}">${esc(ini(c.name))}</span><span class=tx><b>${esc(c.name||'—')}</b><span>${esc(sub)}</span></span><span class=rt>${rt}</span></button>`}
+return `<button class="row${s.pause&&!r.waiting?' wr':''}" onclick="go('rent','${r.id}')"><span class="av ${tone}">${esc(ini(c.name))}</span><span class=tx><b>${esc(c.name||'—')}</b><span>${esc(sub)}</span></span><span class=rt>${rt}</span></button>`}
 /* ---------- Сегодня */
 function today(){const act_=K('rent').filter(r=>r.status=='active'),waiting=act_.filter(r=>r.waiting).sort((a,b)=>a.waiting.localeCompare(b.waiting)),
 paused=act_.filter(r=>!r.waiting&&r.st.pause),ongoing=act_.filter(r=>!r.waiting&&!r.st.pause),
@@ -384,11 +389,11 @@ h+=`<div class=stt style="grid-template-columns:repeat(3,1fr)"><div><b>${act_.le
 if(debtors.length)h+=`<h2 class=sec>Должники <span class=bdg style="background:var(--wa)">${debtors.length}</span></h2><div class=grp>${debtors.map(rentRow).join('')}</div>`;
 if(late.length)h+=`<h2 class="sec t-er">Просрочено <span class=bdg>${late.length}</span></h2><div class=grp>${late.map(rentRow).join('')}</div>`;
 if(waiting.length)h+=`<h2 class=sec>Ждут возврата <span class=bdg>${waiting.length}</span></h2><div class=grp>${waiting.map(rentRow).join('')}</div>`;
-if(paused.length)h+=`<h2 class=sec>Паузы в аренде <span class=bdg>${paused.length}</span></h2><div class=grp>${paused.map(rentRow).join('')}</div>`;
 const planned=act_.filter(r=>!r.waiting&&r.return_request).sort((a,b)=>a.return_request.date.localeCompare(b.return_request.date));
 if(planned.length)h+=`<h2 class=sec>Заявки на возврат <span class=bdg>${planned.length}</span></h2><div class=grp>${planned.map(r=>`<button class=row onclick="go('rent','${r.id}')"><span class="gl t-bl">${ic('flag')}</span><span class=tx><b>${esc(cname(r.client))}</b><span>${esc(bnum(r.bike))} · возврат ${fmt(r.return_request.date)}${r.return_request.ack?' · просмотрена':' · новая заявка'}</span></span>${ic('right','s')}</button>`).join('')}</div>`;
 if(unk.length&&can('pay_review'))h+=`<h2 class="sec t-er">Не распознано <span class=bdg>${unk.length}</span></h2><div class=grp>${unk.map(u=>{const r=G('rent',u.rent)||{};return `<button class=row onclick="unkS('${u.id}')"><span class="gl t-er">${ic('alert')}</span><span class=tx><b>${m(u.amt)}</b><span>${esc(r.client?cname(r.client):'')} · ${fmt(u.ts.slice(0,10))}</span></span>${ic('right','s')}</button>`}).join('')}</div>`;
 h+=`<h2 class=sec>Ближайшие оплаты</h2>`+(soon.length?`<div class=grp>${soon.map(r=>rentRow(r,1)).join('')}</div>`:`<div class=grp>${empty('Предстоящих оплат нет','bike')}</div>`);
+if(paused.length)h+=`<h2 class=sec>Паузы <span class=bdg>${paused.length}</span></h2><div class=grp>${paused.map(rentRow).join('')}</div>`;
 return h}
 /* ---------- Аренда */
 function rentActions(r){
@@ -436,7 +441,7 @@ function rent(id){const r=G('rent',id);if(!r)return bk()+empty('Аренда н�
 let h=bk()+`<div class=dh><div>${waiting?chip('Ждёт возврата','t-bl'):on&&s.pause?chip(s.pause.active?'На паузе':'Пауза запланирована','t-bl'):on?chip(LATE(s)>0?'Просрочка':s.dl>0?'Долг':'Активна',LATE(s)>0?'t-er':s.dl>0?'t-wa':'t-ok'):chip(r.status=='seized'?'Изъята':'Закрыта','t-n')} ${c.black?chip('чёрный список','t-er'):''}</div>
 <h1 onclick="go('client','${r.client}')" style="cursor:pointer">${esc(c.name||'—')}</h1><div class=mu>${esc(bfull(r.bike))}${r.contract?' · договор №'+esc(r.contract):''}</div></div>`;
 if(waiting)h+=`<div class="card t-bl"><b>Ждём велосипед с ${dshort(waiting)}</b><div class=sm>Начисления остановлены. После возврата завершите аренду.</div></div>`;
-else if(on&&s.pause)h+=`<div class="card t-bl"><b>${s.pause.active?'Аренда на паузе с ':'Пауза начнётся '}${fmt(s.pause.from)}</b>
+else if(on&&s.pause)h+=`<div class="card t-bl"><b>${pauseTitle(s.pause)}</b>
 <div class=sm>${pauseResumeText(s.pause,s.next)} Велосипед у клиента.</div></div>`;
 else if(on){const dfr=s.defer?` · отсрочка до ${dshort(s.defer)}`:'';
 if(s.late>0)h+=`<div class="card ${s.pen?'t-er':'t-wa'}"><div class=sm>Просрочка ${s.late} ${dayWord(s.late)} · оплата была ${dshort(s.next)}</div><div class=big>${m(s.rent_due??s.debt)}</div><div class=sm>${s.due_n>1?`за ${s.due_n} ${plural(s.due_n,'период','периода','периодов')}, `:''}${s.pen?`в том числе неустойка ${m(s.pen)}`:s.nopen?'новая неустойка не начисляется':`неустойка начнётся ${dshort(s.pfrom)}`}${dfr}</div></div>`;
@@ -1866,7 +1871,7 @@ if(bikeLabel)h+=`<div class=cn>${kv('Ваш велосипед',esc(bikeLabel))}
 if(R.waiting){$('#app').innerHTML=h+`<div class="cn"><div class=mid>Ждём возврата велосипеда</div><div class=mu>Начисления остановлены с ${dshort(R.waiting)}.</div></div>`+clientPayments(R)+footer;return}
 const s=R.st;
 if(s.pause){
-    const title=s.pause.active?'Аренда на паузе':'Пауза с '+fmt(s.pause.from);
+    const title=pauseTitle(s.pause);
     const description=pauseResumeText(s.pause,s.next);
     $('#app').innerHTML=h+`<div class="cn t-bl"><div class=mid>${title}</div><div class=mu>${description}</div></div>`+clientPayments(R)+clientReturnPanel(R)+footer;
     return;
